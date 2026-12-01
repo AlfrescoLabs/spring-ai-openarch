@@ -126,11 +126,11 @@ public class OpenArchVectorStoreAutoConfiguration {
 
 		/** Adds the user to every {@code ChatClient}, so retrieval on other threads keeps it. */
 		@Configuration(proxyBeanMethods = false)
-		@ConditionalOnClass(name = "org.springframework.ai.chat.client.ChatClientCustomizer")
+		@ConditionalOnClass(name = "org.springframework.ai.chat.client.ChatClientBuilderCustomizer")
 		static class ChatClientUserConfiguration {
 
 			@Bean
-			org.springframework.ai.chat.client.ChatClientCustomizer openArchUserChatClientCustomizer(
+			org.springframework.ai.chat.client.ChatClientBuilderCustomizer openArchUserChatClientCustomizer(
 					OpenArchUserSource userSource) {
 				OpenArchUserAdvisor advisor = new OpenArchUserAdvisor(userSource);
 				return builder -> builder.defaultAdvisors(advisor);

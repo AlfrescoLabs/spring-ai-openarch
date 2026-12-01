@@ -24,7 +24,7 @@ import org.alfrescolabs.springai.openarch.OpenArchVectorStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import org.springframework.ai.chat.client.ChatClientCustomizer;
+import org.springframework.ai.chat.client.ChatClientBuilderCustomizer;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -97,7 +97,7 @@ class OpenArchEngineLoginTest {
 		this.runner.withPropertyValues("spring.ai.vectorstore.openarch.identity=engine-login").run(context -> {
 			assertThat(context).hasSingleBean(AuthenticationProvider.class)
 				.hasSingleBean(OpenArchUserSource.class)
-				.hasSingleBean(ChatClientCustomizer.class);
+				.hasSingleBean(ChatClientBuilderCustomizer.class);
 			OpenArchVectorStore store = context.getBean(OpenArchVectorStore.class);
 			assertThatThrownBy(() -> store.similaritySearch(SearchRequest.builder().query("hi").build()))
 				.isInstanceOf(IllegalStateException.class);
@@ -108,7 +108,7 @@ class OpenArchEngineLoginTest {
 	void serviceModeAddsNothing() {
 		this.runner.run(context -> assertThat(context).doesNotHaveBean(AuthenticationProvider.class)
 			.doesNotHaveBean(OpenArchUserSource.class)
-			.doesNotHaveBean(ChatClientCustomizer.class));
+			.doesNotHaveBean(ChatClientBuilderCustomizer.class));
 	}
 
 	@Test
