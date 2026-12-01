@@ -19,11 +19,14 @@ package org.alfrescolabs.springai.openarch;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import org.springframework.ai.document.Document;
@@ -73,6 +76,17 @@ import org.springframework.web.util.UriUtils;
  * <p>The {@link RestClient} must carry the engine base URL, the credentials and the
  * {@code HXCS-REPOSITORY} header. See {@link #restClient(String, String, String, String)}.</p>
  *
+ * <h2>Readers</h2>
+ * <p>A document can name who may read it, in the metadata key {@value #READERS_METADATA_KEY}: a list
+ * of user and group names that Hyland OpenArch knows, or one string with names separated by
+ * commas. {@code add} writes them into the ACL of the stored document as {@code Read} grants and
+ * does not store the key as metadata. The engine then returns the document only to those readers,
+ * to the users that the {@code basePath} folder grants, and to administrators. With
+ * {@code readersOnly(true)}, the document does not inherit the folder grants: only its readers,
+ * the store account and administrators can read it.</p>
+ * <p>Writing an ACL needs the {@code ManageSecurity} permission, which {@code Everything}
+ * includes. Give the store account {@code Everything} on {@code basePath}.</p>
+ *
  * <h2>Consistency</h2>
  * <p>The Hyland OpenArch query index is eventually consistent. With
  * {@code waitForIndexing(true)} (the default), each write waits for the index before it
@@ -94,6 +108,12 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 	 * Euclidean results unchanged.
 	 */
 	public static final int DEFAULT_INDEX_DIMENSIONS = 1024;
+
+	/** Metadata key with the user and group names that may read a document. */
+	public static final String READERS_METADATA_KEY = "openarch_readers";
+
+	/** The Hyland OpenArch principal that every user has. */
+	public static final String EVERYONE = "__Everyone__";
 
 	static final String SOURCE_PREFIX = "spring-ai:";
 
@@ -122,7 +142,14 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	private final int indexDimensions;
 
+	private final boolean readersOnly;
+
+	private final String accountName;
+
 	private final FilterExpressionConverter filterConverter = new OpenArchFilterExpressionConverter();
+
+	/** ACL principal of each user or group name. The engine reads its users only at startup. */
+	private final Map<String, Map<String, Object>> principals = new ConcurrentHashMap<>();
 
 	protected OpenArchVectorStore(Builder builder) {
 		super(builder);
@@ -133,6 +160,8 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 		this.initializeSchema = builder.initializeSchema;
 		this.waitForIndexing = builder.waitForIndexing;
 		this.indexDimensions = builder.indexDimensions;
+		this.readersOnly = builder.readersOnly;
+		this.accountName = builder.accountName;
 	}
 
 	public static Builder builder(RestClient restClient, EmbeddingModel embeddingModel) {
@@ -199,6 +228,8 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	@Override
 	public void doAdd(List<Document> documents) {
+		// Resolve every reader first, so an unknown name fails before anything is written.
+		List<List<Map<String, Object>>> acls = documents.stream().map(this::acl).toList();
 		List<float[]> vectors = this.embeddingModel.embed(documents, EmbeddingOptions.builder().build(),
 				this.batchingStrategy);
 		for (int i = 0; i < documents.size(); i++) {
@@ -206,10 +237,90 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 			float[] vector = pad(vectors.get(i));
 			// Same id means replace, as in the other Spring AI stores.
 			deleteById(document.getId());
-			String sysId = createParent(document);
+			String sysId = createParent(document, acls.get(i));
 			createEmbeddingsChild(sysId, document, vector);
 		}
 		awaitIndex();
+	}
+
+	/**
+	 * The ACL of a document from its {@value #READERS_METADATA_KEY} metadata, or {@code null}
+	 * when the document names no readers and keeps the folder ACL.
+	 */
+	private List<Map<String, Object>> acl(Document document) {
+		List<String> readers = readers(document.getMetadata().get(READERS_METADATA_KEY));
+		if (readers.isEmpty()) {
+			return null;
+		}
+		List<Map<String, Object>> acl = new ArrayList<>();
+		for (String reader : readers) {
+			acl.add(ace(principal(reader), "Read", true));
+		}
+		if (this.readersOnly) {
+			// The store keeps its access, or it could not replace or delete the document later.
+			acl.add(ace(principal(this.accountName), "Everything", true));
+			// Blocks the folder grants. A deny entry must come after the grants.
+			acl.add(ace(Map.of("user", Map.of("id", EVERYONE)), "Everything", false));
+		}
+		return acl;
+	}
+
+	private static List<String> readers(Object value) {
+		if (value == null) {
+			return List.of();
+		}
+		Collection<?> names;
+		if (value instanceof Collection<?> collection) {
+			names = collection;
+		}
+		else if (value instanceof String text) {
+			names = Arrays.asList(text.split(","));
+		}
+		else {
+			throw new IllegalArgumentException(READERS_METADATA_KEY
+					+ " must be a list of user and group names, or one string with names separated by commas");
+		}
+		return names.stream().map(String::valueOf).map(String::strip).filter(name -> !name.isEmpty()).distinct()
+			.toList();
+	}
+
+	private static Map<String, Object> ace(Map<String, Object> principal, String permission, boolean granted) {
+		Map<String, Object> ace = new LinkedHashMap<>(principal);
+		ace.put("permission", permission);
+		ace.put("granted", granted);
+		return ace;
+	}
+
+	/** The ACL principal of a user or group name. A user wins when a group has the same name. */
+	private Map<String, Object> principal(String name) {
+		if (EVERYONE.equals(name)) {
+			return Map.of("user", Map.of("id", EVERYONE));
+		}
+		return this.principals.computeIfAbsent(name, key -> {
+			Optional<String> user = findId("/api/user?name={name}", "username", key);
+			if (user.isPresent()) {
+				return Map.of("user", Map.of("id", user.get()));
+			}
+			Optional<String> group = findId("/api/group?name={name}", "name", key);
+			if (group.isPresent()) {
+				return Map.of("group", Map.of("id", group.get()));
+			}
+			throw new IllegalArgumentException("Hyland OpenArch has no user or group named '" + key + "'");
+		});
+	}
+
+	/** The lookup matches parts of names, so keep only an exact match. */
+	private Optional<String> findId(String uri, String field, String name) {
+		List<Map<String, Object>> found = this.restClient.get()
+			.uri(uri, name)
+			.retrieve()
+			.body(new ParameterizedTypeReference<List<Map<String, Object>>>() {
+			});
+		return (found == null) ? Optional.empty()
+				: found.stream()
+					.filter(entry -> name.equals(entry.get(field)))
+					.map(entry -> (String) entry.get("id"))
+					.findFirst();
 	}
 
 	@Override
@@ -299,22 +410,37 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 		return Optional.of((T) this.restClient);
 	}
 
-	private String createParent(Document document) {
+	private String createParent(Document document, List<Map<String, Object>> acl) {
+		Map<String, Object> metadata = new LinkedHashMap<>(document.getMetadata());
+		metadata.remove(READERS_METADATA_KEY);
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("sys_primaryType", "SysFile");
 		body.put("sys_name", document.getId());
 		body.put("sys_mixinTypes", List.of(MIXIN_CIN_REMOTE, MIXIN_HAS_EMBEDDINGS));
 		body.put("cin_id", document.getId());
 		body.put("cin_sourceId", sourceId());
-		body.put("cin_ingestProperties", document.getMetadata());
-		body.put("cin_ingestPropertyNames", List.copyOf(document.getMetadata().keySet()));
+		body.put("cin_ingestProperties", metadata);
+		body.put("cin_ingestPropertyNames", List.copyOf(metadata.keySet()));
+		if (acl != null) {
+			body.put("sys_acl", acl);
+		}
 
-		Map<String, Object> created = this.restClient.post()
-			.uri(pathUri(this.basePath, "enforceSysName=true"))
-			.contentType(MediaType.APPLICATION_JSON)
-			.body(body)
-			.retrieve()
-			.body(JSON_MAP);
+		Map<String, Object> created;
+		try {
+			created = this.restClient.post()
+				.uri(pathUri(this.basePath, "enforceSysName=true"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(body)
+				.retrieve()
+				.body(JSON_MAP);
+		}
+		catch (HttpClientErrorException.Forbidden ex) {
+			if (acl != null && ex.getResponseBodyAsString().contains("ManageSecurity")) {
+				throw new IllegalStateException("Writing the readers of a document needs the ManageSecurity permission "
+						+ "on " + this.basePath + ". Give the store account Everything on that folder.", ex);
+			}
+			throw ex;
+		}
 		Assert.state(created != null && created.get("sys_id") != null, "Hyland OpenArch returned no sys_id");
 		return (String) created.get("sys_id");
 	}
@@ -478,6 +604,10 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 		private int indexDimensions = DEFAULT_INDEX_DIMENSIONS;
 
+		private boolean readersOnly = false;
+
+		private String accountName;
+
 		private Builder(RestClient restClient, EmbeddingModel embeddingModel) {
 			super(embeddingModel);
 			Assert.notNull(restClient, "restClient must not be null");
@@ -527,8 +657,25 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 			return this;
 		}
 
+		/**
+		 * Documents that name readers do not inherit the folder grants: only their readers, the
+		 * store account and administrators can read them. Needs {@link #accountName(String)}.
+		 */
+		public Builder readersOnly(boolean readersOnly) {
+			this.readersOnly = readersOnly;
+			return this;
+		}
+
+		/** User name of the store account, the user of the {@link RestClient}. */
+		public Builder accountName(String accountName) {
+			this.accountName = accountName;
+			return this;
+		}
+
 		@Override
 		public OpenArchVectorStore build() {
+			Assert.isTrue(!this.readersOnly || (this.accountName != null && !this.accountName.isBlank()),
+					"readersOnly needs accountName, the user of the store account");
 			return new OpenArchVectorStore(this);
 		}
 

@@ -58,6 +58,13 @@ public class OpenArchVectorStoreProperties {
 	/** Wait for the query index after each write. */
 	private boolean waitForIndexing = true;
 
+	/**
+	 * Documents that name readers (metadata key {@code openarch_readers}) do not inherit the
+	 * grants of the base path folder: only their readers, the store account and administrators
+	 * can read them.
+	 */
+	private boolean readersOnly = false;
+
 	public String getUrl() {
 		return this.url;
 	}
@@ -136,6 +143,14 @@ public class OpenArchVectorStoreProperties {
 
 	public void setWaitForIndexing(boolean waitForIndexing) {
 		this.waitForIndexing = waitForIndexing;
+	}
+
+	public boolean isReadersOnly() {
+		return this.readersOnly;
+	}
+
+	public void setReadersOnly(boolean readersOnly) {
+		this.readersOnly = readersOnly;
 	}
 
 }

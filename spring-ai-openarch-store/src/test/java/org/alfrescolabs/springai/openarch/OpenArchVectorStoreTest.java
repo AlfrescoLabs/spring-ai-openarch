@@ -34,6 +34,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -148,6 +149,137 @@ class OpenArchVectorStoreTest {
 			assertThat(doc.getMetadata()).containsEntry("author", "ana");
 		});
 		this.server.verify();
+	}
+
+	@Test
+	void addWritesReadersIntoTheAclAndNotIntoTheMetadata() {
+		expectLookup("user", "alice", "[{\"id\":\"u-alice\",\"username\":\"alice\"}]");
+		// The user lookup matches parts of names: "hr" finds "christa", which is not "hr".
+		expectLookup("user", "hr", "[{\"id\":\"u-christa\",\"username\":\"christa\"}]");
+		expectLookup("group", "hr", "[{\"id\":\"g-hr\",\"name\":\"hr\"}]");
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai/doc-1"))
+			.andRespond(withStatus(HttpStatus.NOT_FOUND));
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai?enforceSysName=true"))
+			.andExpect(jsonPath("$.sys_acl.length()").value(2))
+			.andExpect(jsonPath("$.sys_acl[0].user.id").value("u-alice"))
+			.andExpect(jsonPath("$.sys_acl[0].permission").value("Read"))
+			.andExpect(jsonPath("$.sys_acl[0].granted").value(true))
+			.andExpect(jsonPath("$.sys_acl[1].group.id").value("g-hr"))
+			.andExpect(jsonPath("$.cin_ingestProperties.author").value("ana"))
+			.andExpect(jsonPath("$.cin_ingestProperties.openarch_readers").doesNotExist())
+			.andExpect(jsonPath("$.cin_ingestPropertyNames.length()").value(1))
+			.andRespond(withSuccess("{\"sys_id\":\"p1\"}", MediaType.APPLICATION_JSON));
+		expectEmbeddingsChildAndIndexWait();
+
+		this.store.add(List.of(Document.builder()
+			.id("doc-1")
+			.text("hello")
+			.metadata("author", "ana")
+			.metadata(OpenArchVectorStore.READERS_METADATA_KEY, List.of("alice", "hr", "alice"))
+			.build()));
+
+		this.server.verify();
+	}
+
+	@Test
+	void readersOnlyKeepsTheStoreAccountAndBlocksTheFolderGrants() {
+		OpenArchVectorStore readersOnly = OpenArchVectorStore.builder(this.restClient, new FixedEmbeddingModel())
+			.collection("books")
+			.readersOnly(true)
+			.accountName("springai")
+			.build();
+		expectLookup("user", "alice", "[{\"id\":\"u-alice\",\"username\":\"alice\"}]");
+		expectLookup("user", "springai", "[{\"id\":\"u-store\",\"username\":\"springai\"}]");
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai/doc-1"))
+			.andRespond(withStatus(HttpStatus.NOT_FOUND));
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai?enforceSysName=true"))
+			.andExpect(jsonPath("$.sys_acl.length()").value(3))
+			.andExpect(jsonPath("$.sys_acl[0].user.id").value("u-alice"))
+			.andExpect(jsonPath("$.sys_acl[1].user.id").value("u-store"))
+			.andExpect(jsonPath("$.sys_acl[1].permission").value("Everything"))
+			.andExpect(jsonPath("$.sys_acl[2].user.id").value("__Everyone__"))
+			.andExpect(jsonPath("$.sys_acl[2].permission").value("Everything"))
+			.andExpect(jsonPath("$.sys_acl[2].granted").value(false))
+			.andRespond(withSuccess("{\"sys_id\":\"p1\"}", MediaType.APPLICATION_JSON));
+		expectEmbeddingsChildAndIndexWait();
+
+		readersOnly.add(List.of(Document.builder()
+			.id("doc-1")
+			.text("hello")
+			.metadata(OpenArchVectorStore.READERS_METADATA_KEY, " alice , ")
+			.build()));
+
+		this.server.verify();
+	}
+
+	@Test
+	void addWithoutReadersKeepsTheFolderAcl() {
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai/doc-1"))
+			.andRespond(withStatus(HttpStatus.NOT_FOUND));
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai?enforceSysName=true"))
+			.andExpect(jsonPath("$.sys_acl").doesNotExist())
+			.andRespond(withSuccess("{\"sys_id\":\"p1\"}", MediaType.APPLICATION_JSON));
+		expectEmbeddingsChildAndIndexWait();
+
+		this.store.add(List.of(Document.builder().id("doc-1").text("hello").build()));
+
+		this.server.verify();
+	}
+
+	@Test
+	void unknownReaderFailsBeforeAnythingIsWritten() {
+		expectLookup("user", "nobody", "[]");
+		expectLookup("group", "nobody", "[]");
+
+		assertThatThrownBy(() -> this.store.add(List.of(Document.builder()
+			.id("doc-1")
+			.text("hello")
+			.metadata(OpenArchVectorStore.READERS_METADATA_KEY, List.of("nobody"))
+			.build()))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("nobody");
+
+		this.server.verify();
+	}
+
+	@Test
+	void missingManageSecurityGivesAClearError() {
+		expectLookup("user", "alice", "[{\"id\":\"u-alice\",\"username\":\"alice\"}]");
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai/doc-1"))
+			.andRespond(withStatus(HttpStatus.NOT_FOUND));
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai?enforceSysName=true"))
+			.andRespond(withStatus(HttpStatus.FORBIDDEN).contentType(MediaType.APPLICATION_JSON)
+				.body("{\"status\":403,\"message\":\"Privilege 'ManageSecurity' is not granted to 'u-store'\"}"));
+
+		assertThatThrownBy(() -> this.store.add(List.of(Document.builder()
+			.id("doc-1")
+			.text("hello")
+			.metadata(OpenArchVectorStore.READERS_METADATA_KEY, "alice")
+			.build()))).isInstanceOf(IllegalStateException.class).hasMessageContaining("Everything");
+
+		this.server.verify();
+	}
+
+	@Test
+	void readersOnlyNeedsTheAccountName() {
+		assertThatThrownBy(() -> OpenArchVectorStore.builder(this.restClient, new FixedEmbeddingModel())
+			.readersOnly(true)
+			.build()).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("accountName");
+	}
+
+	private void expectLookup(String kind, String name, String json) {
+		this.server.expect(requestTo(URL + "/api/" + kind + "?name=" + name))
+			.andExpect(method(HttpMethod.GET))
+			.andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
+	}
+
+	private void expectEmbeddingsChildAndIndexWait() {
+		this.server.expect(requestTo(URL + "/api/upload/create"))
+			.andRespond(withSuccess("{\"id\":\"u1\"}", MediaType.APPLICATION_JSON));
+		this.server
+			.expect(requestTo(URL + "/api/upload?id=u1&fileName=embeddings.parquet&mimeType=application/x-parquet"))
+			.andRespond(withSuccess());
+		this.server.expect(requestTo(URL + "/api/documents/p1?enforceSysName=true")).andRespond(withSuccess());
+		this.server.expect(requestTo(URL + "/api/query/waitForFullTextSearchIndexing?refresh=true&timeout=30"))
+			.andRespond(withSuccess());
 	}
 
 	/** Returns the same two-dimension vector for every input. */

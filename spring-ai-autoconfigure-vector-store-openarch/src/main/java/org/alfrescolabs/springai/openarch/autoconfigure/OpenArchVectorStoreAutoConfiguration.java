@@ -80,6 +80,8 @@ public class OpenArchVectorStoreAutoConfiguration {
 			.indexDimensions(properties.getIndexDimensions())
 			.initializeSchema(properties.isInitializeSchema())
 			.waitForIndexing(properties.isWaitForIndexing())
+			.readersOnly(properties.isReadersOnly())
+			.accountName(properties.getUsername())
 			.batchingStrategy(batchingStrategy)
 			.observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
 			.customObservationConvention(customObservationConvention.getIfAvailable(() -> null))

@@ -90,6 +90,7 @@ All properties start with `spring.ai.vectorstore.openarch`.
 | `index-dimensions` | `1024` | Vector size of the engine index |
 | `initialize-schema` | `false` | Create the base path folders on startup |
 | `wait-for-indexing` | `true` | Wait for the search index after each write |
+| `readers-only` | `false` | Documents that name readers do not inherit the grants of the base path folder (see [Readers](#readers)) |
 
 The store is active when `spring.ai.vectorstore.type` is `openarch` or is not set.
 
@@ -118,6 +119,24 @@ The vector and the text go into a child document of type `SysEmbeddings`, named 
 
 Adding a document with an existing id replaces it. Deleting a document also deletes its `SysEmbeddings` child.
 
+## Readers
+
+A document can name who may read it, in the metadata key `openarch_readers`: a list of user and group names that Hyland OpenArch knows, or one string with names separated by commas.
+
+```java
+vectorStore.add(List.of(new Document("Salary bands for 2027.",
+        Map.of("topic", "hr", OpenArchVectorStore.READERS_METADATA_KEY, List.of("alice", "hr-team")))));
+```
+
+`add` writes these names into the access list (ACL) of the stored document, as `Read` grants. The key is not stored as metadata. Hyland OpenArch then returns the document, in every search, only to users who may read it: its readers, the users that the base path folder grants, and administrators. A change reaches the search index in about one second.
+
+- A name is first looked up as a user, then as a group. An unknown name fails the whole `add` before anything is written.
+- With `readers-only=true`, the document does not inherit the folder grants: only its readers, the store account and administrators can read it. The store always keeps `Everything` for its own account, so it can still replace and delete the document.
+- Writing an ACL needs the `ManageSecurity` permission on the base path. `Everything` includes it, `ReadWrite` does not. Without it, `add` fails with a message that says so.
+- Documents without readers keep the folder ACL.
+
+The store searches as its configured user, so it finds every document it can read. To search as the end user, connect with that user's credentials.
+
 ## Filters
 
 Filter expressions are translated to HXQL, the query language of Hyland OpenArch, on the metadata fields. Supported: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `nin`, `&&`, `||`, `NOT`, `isNull`, `isNotNull` and groups. `in` is expanded to `OR`. Null checks become `IS NULL` and `IS NOT NULL`.
@@ -141,7 +160,7 @@ Do not mix embedding models in one collection: vectors from different models can
 - Each new document costs five HTTP calls: a lookup for an existing id, the document, two calls to upload the Parquet file, and the child. A replace costs one more (the delete). Each `add` or `delete` call also waits once for the index when `wait-for-indexing` is on. Bulk loads are slow: on a laptop, 1000 documents in 10 `add` calls took about 5 minutes (about 3 documents per second), with `wait-for-indexing` on or off.
 - Writes are not atomic. A replace deletes the old document first, so a failed call can lose the old version or leave a document with no vector.
 - Writing Parquet needs `hadoop-common`, which is a large dependency.
-- The search does not use the permissions of Hyland OpenArch yet: every document of the collection is visible to the configured user.
+- The store searches as its configured user. Readers decide what other engine users find, but the store itself does not yet search as the end user of your application.
 - The examples use `admin`, the default user of the engine image. Admin users skip the permission filter of the engine. Outside tests, use a non-admin account with rights on the base path (see [Non-admin user](#non-admin-user)).
 
 ## Build
@@ -162,7 +181,7 @@ docker compose -f docker/compose.yaml down
 
 ### Non-admin user
 
-A non-admin user has no rights on the root folder, so an admin creates the base path and gives the user access to it. With the test stack:
+A non-admin user has no rights on the root folder, so an admin creates the base path and gives the user access to it. To write [readers](#readers), give `Everything` instead of `ReadWrite`. With the test stack:
 
 ```bash
 curl -u admin:password -H 'HXCS-REPOSITORY: default' -H 'Content-Type: application/json' \
@@ -172,7 +191,7 @@ curl -u admin:password -H 'HXCS-REPOSITORY: default' -H 'Content-Type: applicati
 OPENARCH_URL=http://localhost:8080 OPENARCH_USER=springai OPENARCH_PASSWORD=springai mvn verify
 ```
 
-The id is the id of `springai` in `docker/users.yml`. With `initialize-schema`, the store only reads folders that exist and creates the missing ones.
+The id is the id of `springai` in `docker/users.yml`. That file also has two non-admin readers for the tests: `reader-a` and `reader-b` (password same as the name; `reader-b` is in the group `readers-b`). With `initialize-schema`, the store only reads folders that exist and creates the missing ones.
 
 ## License
 
