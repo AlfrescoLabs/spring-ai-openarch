@@ -28,8 +28,12 @@ import org.springframework.core.Ordered;
 /**
  * Copies the end user of the current request into the advisor context, under
  * {@link OpenArchIdentity#CONTEXT_KEY}. {@code RetrievalAugmentationAdvisor} passes that
- * context to {@code OpenArchDocumentRetriever}, which searches as the user even on another
- * thread. Runs first, on the calling thread.
+ * context to {@code OpenArchDocumentRetriever}, which searches as the user on any thread. Runs
+ * first, on the calling thread.
+ *
+ * <p>The default executor of {@code RetrievalAugmentationAdvisor} already copies the security
+ * context to its threads. This advisor is the safety net for an executor without context
+ * propagation.</p>
  */
 public class OpenArchUserAdvisor implements BaseAdvisor {
 

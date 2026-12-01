@@ -209,7 +209,7 @@ spring.ai.vectorstore.openarch.retriever.enabled=true
 
 - The starter adds an `AuthenticationProvider` that checks each login against Hyland OpenArch. Spring Security uses it for your login form or HTTP Basic login. The principal of the session is an `OpenArchUser`.
 - Each search then runs with that user's credentials: `VectorStore.similaritySearch`, `QuestionAnswerAdvisor` and `OpenArchDocumentRetriever` alike.
-- `RetrievalAugmentationAdvisor` runs retrieval on its own threads. The starter adds an advisor to every `ChatClient` that puts the user into the request context, and the retriever searches as that user on any thread.
+- `RetrievalAugmentationAdvisor` runs retrieval on its own threads. Its default executor copies the security context to them (Spring's context propagation, with an accessor that Spring Security registers), so the search still runs as the logged-in user. As a safety net, the starter also adds an advisor to every `ChatClient` that puts the user into the request context, and the retriever searches as that user on any thread. This keeps working when you give the advisor your own executor without that decorator.
 - A search with no logged-in user fails. It never falls back to the store account.
 - Writes (`add`, `delete`) run as the store account, which needs `Everything` on the base path to write [readers](#readers).
 - Administrators skip the permission filter of the engine, so an admin user finds every document.

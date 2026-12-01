@@ -17,7 +17,6 @@
 package org.alfrescolabs.springai.samples.policy;
 
 import java.util.List;
-import java.util.regex.Pattern;
 
 import org.alfrescolabs.springai.openarch.OpenArchDocumentRetriever;
 
@@ -25,11 +24,10 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
-import org.springframework.http.HttpStatus;
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 /**
  * {@code GET /ask?q=...&department=...}: answers from the policies that the logged-in user may
@@ -37,8 +35,6 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @RestController
 class AskController {
-
-	private static final Pattern DEPARTMENT = Pattern.compile("[a-z]+");
 
 	private final ChatClient chatClient;
 
@@ -53,12 +49,10 @@ class AskController {
 	Answer ask(@RequestParam String q, @RequestParam(required = false) String department) {
 		ChatClient.ChatClientRequestSpec request = this.chatClient.prompt().user(q);
 		if (department != null) {
-			if (!DEPARTMENT.matcher(department).matches()) {
-				throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "department must be lower-case letters");
-			}
-			// Narrows the search; it can never widen what the user may read.
+			// A filter expression, not filter text: the value is data, never query syntax. It narrows
+			// the search and can never widen what the user may read.
 			request = request.advisors(a -> a.param(OpenArchDocumentRetriever.FILTER_EXPRESSION,
-					"department == '" + department + "'"));
+					new FilterExpressionBuilder().eq("department", department).build()));
 		}
 		ChatClientResponse response = request.call().chatClientResponse();
 		return new Answer(response.chatResponse().getResult().getOutput().getText(), sources(response));

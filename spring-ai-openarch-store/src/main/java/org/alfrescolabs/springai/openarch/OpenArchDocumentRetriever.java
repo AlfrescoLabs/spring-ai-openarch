@@ -41,7 +41,8 @@ import org.springframework.util.StringUtils;
  * <h2>End users</h2>
  * <p>When the query context holds an {@link OpenArchUser} under
  * {@link OpenArchIdentity#CONTEXT_KEY}, the search runs as that user, so Hyland OpenArch returns
- * only what the user may read. The context travels with the query to the retrieval thread.</p>
+ * only what the user may read. The context travels with the query to the retrieval thread, so this
+ * works with any executor.</p>
  *
  * <h2>Filters</h2>
  * <p>The filter of this retriever and a filter from the request are combined with AND. A request

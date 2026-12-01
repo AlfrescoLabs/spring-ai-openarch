@@ -124,7 +124,10 @@ public class OpenArchVectorStoreAutoConfiguration {
 			return new OpenArchAuthenticationProvider(builder.build());
 		}
 
-		/** Adds the user to every {@code ChatClient}, so retrieval on other threads keeps it. */
+		/**
+		 * Adds the user to every {@code ChatClient}, so retrieval keeps it on any thread, also with
+		 * an executor that does not propagate the security context.
+		 */
 		@Configuration(proxyBeanMethods = false)
 		@ConditionalOnClass(name = "org.springframework.ai.chat.client.ChatClientBuilderCustomizer")
 		static class ChatClientUserConfiguration {

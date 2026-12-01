@@ -27,9 +27,9 @@ import org.springframework.http.client.ClientHttpRequestInterceptor;
  * the store account, so Hyland OpenArch applies that user's permissions.
  *
  * <p>The user is bound to the current thread only for the duration of the call. Retrieval in
- * {@code RetrievalAugmentationAdvisor} runs on other threads, so a request passes its user in
- * the query context under {@link #CONTEXT_KEY}, and {@link OpenArchDocumentRetriever} binds it
- * there.</p>
+ * {@code RetrievalAugmentationAdvisor} runs on other threads. A request can pass its user in the
+ * query context under {@link #CONTEXT_KEY}, and {@link OpenArchDocumentRetriever} binds it on the
+ * retrieval thread, whatever executor runs it.</p>
  */
 public final class OpenArchIdentity {
 
