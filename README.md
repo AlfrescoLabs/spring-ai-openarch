@@ -6,7 +6,7 @@ Hyland OpenArch is an open source content repository. It stores documents with m
 
 > This is an AlfrescoLabs project. It is not an official Hyland product, and Hyland does not officially support it.
 
-**Status:** first release, 0.1.0, published to GitHub Packages. Tested with Spring AI 2.1.0, Spring Boot 4.2.0 and Hyland OpenArch 1.0.90.
+**Status:** early release, 0.1.1, published to GitHub Packages. Tested with Spring AI 2.1.0, Spring Boot 4.2.0 and Hyland OpenArch 1.0.90.
 
 ## Modules
 
@@ -30,7 +30,7 @@ Add the starter:
 <dependency>
     <groupId>org.alfrescolabs.springai</groupId>
     <artifactId>spring-ai-starter-vector-store-openarch</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.1</version>
 </dependency>
 ```
 
