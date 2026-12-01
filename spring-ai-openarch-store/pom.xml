@@ -42,6 +42,13 @@
             <groupId>org.apache.hadoop</groupId>
             <artifactId>hadoop-common</artifactId>
         </dependency>
+        <!-- hadoop-common brings commons-compress 1.26.1, which breaks Apache Tika 4 (spring-ai-tika-document-reader)
+             in the same app. A direct dependency wins over the transitive version. -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>1.28.0</version>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework</groupId>
