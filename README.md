@@ -94,6 +94,7 @@ All properties start with `spring.ai.vectorstore.openarch`.
 | `retriever.enabled` | `false` | Create an `OpenArchDocumentRetriever` bean (needs `spring-ai-rag`, see [Modular RAG](#modular-rag)) |
 | `retriever.top-k` | `4` | Documents per query for the retriever |
 | `retriever.similarity-threshold` | `0.0` | Minimum cosine similarity for the retriever |
+| `identity` | `service` | Who searches: `service` (the store account) or `engine-login` (the logged-in end user, see [Search as the end user](#search-as-the-end-user)) |
 | `readers-only` | `false` | Documents that name readers do not inherit the grants of the base path folder (see [Readers](#readers)) |
 
 The store is active when `spring.ai.vectorstore.type` is `openarch` or is not set.
@@ -161,7 +162,29 @@ vectorStore.add(List.of(new Document("Salary bands for 2027.",
 - Writing an ACL needs the `ManageSecurity` permission on the base path. `Everything` includes it, `ReadWrite` does not. Without it, `add` fails with a message that says so.
 - Documents without readers keep the folder ACL.
 
-The store searches as its configured user, so it finds every document it can read. To search as the end user, connect with that user's credentials.
+By default the store searches as its configured user, so it finds every document it can read. To give each user of your application only their documents, see [Search as the end user](#search-as-the-end-user).
+
+## Search as the end user
+
+With `identity=engine-login`, every search runs as the logged-in user of your application, and Hyland OpenArch returns only what that user may read. Use it when your users are users of Hyland OpenArch (for example, both use the same directory). It needs Spring Security.
+
+```properties
+spring.ai.vectorstore.openarch.username=springai
+spring.ai.vectorstore.openarch.password=${OPENARCH_PASSWORD}
+spring.ai.vectorstore.openarch.identity=engine-login
+spring.ai.vectorstore.openarch.retriever.enabled=true
+```
+
+- The starter adds an `AuthenticationProvider` that checks each login against Hyland OpenArch. Spring Security uses it for your login form or HTTP Basic login. The principal of the session is an `OpenArchUser`.
+- Each search then runs with that user's credentials: `VectorStore.similaritySearch`, `QuestionAnswerAdvisor` and `OpenArchDocumentRetriever` alike.
+- `RetrievalAugmentationAdvisor` runs retrieval on its own threads. The starter adds an advisor to every `ChatClient` that puts the user into the request context, and the retriever searches as that user on any thread.
+- A search with no logged-in user fails. It never falls back to the store account.
+- Writes (`add`, `delete`) run as the store account, which needs `Everything` on the base path to write [readers](#readers).
+- Administrators skip the permission filter of the engine, so an admin user finds every document.
+
+Without Spring Boot, bind the user yourself: `OpenArchIdentity.callAs(OpenArchUser.of(name, password), () -> store.similaritySearch(request))`, or put the `OpenArchUser` in the query context under `OpenArchIdentity.CONTEXT_KEY`.
+
+Hyland OpenArch accepts HTTP Basic only, so the application keeps the user's password in the session for the whole session. Keep sessions in memory: a session store such as Redis or JDBC would write the password out. Applications with single sign-on (OAuth2, OpenID Connect) never see the password, so they cannot use this mode until the engine accepts tokens.
 
 ## Filters
 
@@ -197,7 +220,7 @@ Do not mix embedding models in one collection: vectors from different models can
 - Each new document costs five HTTP calls: a lookup for an existing id, the document, two calls to upload the Parquet file, and the child. A replace costs one more (the delete). Each `add` or `delete` call also waits once for the index when `wait-for-indexing` is on. Bulk loads are slow: on a laptop, 1000 documents in 10 `add` calls took about 5 minutes (about 3 documents per second), with `wait-for-indexing` on or off.
 - Writes are not atomic. A replace deletes the old document first, so a failed call can lose the old version or leave a document with no vector.
 - Writing Parquet needs `hadoop-common`, which is a large dependency.
-- The store searches as its configured user. Readers decide what other engine users find, but the store itself does not yet search as the end user of your application.
+- Per-user search needs the user's engine password (HTTP Basic only). Single sign-on applications cannot use it yet.
 - The examples use `admin`, the default user of the engine image. Admin users skip the permission filter of the engine. Outside tests, use a non-admin account with rights on the base path (see [Non-admin user](#non-admin-user)).
 
 ## Build

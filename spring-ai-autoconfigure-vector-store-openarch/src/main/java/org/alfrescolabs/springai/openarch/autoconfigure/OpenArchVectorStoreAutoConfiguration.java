@@ -33,6 +33,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
@@ -64,7 +65,13 @@ public class OpenArchVectorStoreAutoConfiguration {
 	OpenArchVectorStore openArchVectorStore(OpenArchVectorStoreProperties properties, EmbeddingModel embeddingModel,
 			BatchingStrategy batchingStrategy, ObjectProvider<RestClient.Builder> restClientBuilder,
 			ObjectProvider<ObservationRegistry> observationRegistry,
-			ObjectProvider<VectorStoreObservationConvention> customObservationConvention) {
+			ObjectProvider<VectorStoreObservationConvention> customObservationConvention,
+			ObjectProvider<OpenArchUserSource> userSource) {
+
+		boolean engineLogin = properties.getIdentity() == OpenArchVectorStoreProperties.Identity.ENGINE_LOGIN;
+		OpenArchUserSource endUser = userSource.getIfAvailable();
+		Assert.state(!engineLogin || endUser != null,
+				"spring.ai.vectorstore.openarch.identity=engine-login needs Spring Security on the classpath");
 
 		RestClient.Builder builder = restClientBuilder.getIfAvailable(RestClient::builder).clone();
 		builder.baseUrl(properties.getUrl()).defaultHeaders(headers -> {
@@ -84,11 +91,51 @@ public class OpenArchVectorStoreAutoConfiguration {
 			.waitForIndexing(properties.isWaitForIndexing())
 			.readersOnly(properties.isReadersOnly())
 			.hybridSearch(properties.isHybridSearch())
+			.requireUser(engineLogin)
+			.userSource((endUser != null) ? endUser : () -> null)
 			.accountName(properties.getUsername())
 			.batchingStrategy(batchingStrategy)
 			.observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
 			.customObservationConvention(customObservationConvention.getIfAvailable(() -> null))
 			.build();
+	}
+
+	/** Searches as the logged-in end user, with {@code identity=engine-login}. */
+	@Configuration(proxyBeanMethods = false)
+	@ConditionalOnClass(name = "org.springframework.security.authentication.AuthenticationProvider")
+	@ConditionalOnProperty(prefix = OpenArchVectorStoreProperties.PREFIX, name = "identity", havingValue = "engine-login")
+	static class EngineLoginConfiguration {
+
+		@Bean
+		@ConditionalOnMissingBean
+		OpenArchUserSource openArchUserSource() {
+			return OpenArchAuthenticationProvider::currentUser;
+		}
+
+		@Bean
+		@ConditionalOnMissingBean
+		OpenArchAuthenticationProvider openArchAuthenticationProvider(OpenArchVectorStoreProperties properties,
+				ObjectProvider<RestClient.Builder> restClientBuilder) {
+			RestClient.Builder builder = restClientBuilder.getIfAvailable(RestClient::builder).clone();
+			builder.baseUrl(properties.getUrl())
+				.defaultHeaders(headers -> headers.set("HXCS-REPOSITORY", properties.getRepositoryId()));
+			return new OpenArchAuthenticationProvider(builder.build());
+		}
+
+		/** Adds the user to every {@code ChatClient}, so retrieval on other threads keeps it. */
+		@Configuration(proxyBeanMethods = false)
+		@ConditionalOnClass(name = "org.springframework.ai.chat.client.ChatClientCustomizer")
+		static class ChatClientUserConfiguration {
+
+			@Bean
+			org.springframework.ai.chat.client.ChatClientCustomizer openArchUserChatClientCustomizer(
+					OpenArchUserSource userSource) {
+				OpenArchUserAdvisor advisor = new OpenArchUserAdvisor(userSource);
+				return builder -> builder.defaultAdvisors(advisor);
+			}
+
+		}
+
 	}
 
 	/** The retriever for {@code RetrievalAugmentationAdvisor}, with {@code retriever.enabled=true}. */

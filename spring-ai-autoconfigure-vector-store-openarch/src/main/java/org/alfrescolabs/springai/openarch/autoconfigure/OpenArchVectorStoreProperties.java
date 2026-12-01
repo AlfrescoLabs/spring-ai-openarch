@@ -71,6 +71,13 @@ public class OpenArchVectorStoreProperties {
 	 */
 	private boolean hybridSearch = false;
 
+	/**
+	 * Who searches: {@code service}, the store account for every search, or
+	 * {@code engine-login}, the logged-in end user, whose login Hyland OpenArch checks (needs
+	 * Spring Security).
+	 */
+	private Identity identity = Identity.SERVICE;
+
 	/** The {@code OpenArchDocumentRetriever} bean for modular RAG. */
 	private final Retriever retriever = new Retriever();
 
@@ -168,6 +175,25 @@ public class OpenArchVectorStoreProperties {
 
 	public void setHybridSearch(boolean hybridSearch) {
 		this.hybridSearch = hybridSearch;
+	}
+
+	public Identity getIdentity() {
+		return this.identity;
+	}
+
+	public void setIdentity(Identity identity) {
+		this.identity = identity;
+	}
+
+	/** Who searches. */
+	public enum Identity {
+
+		/** The store account, for every search. */
+		SERVICE,
+
+		/** The logged-in end user. Logins are checked by the engine. A search with no user fails. */
+		ENGINE_LOGIN
+
 	}
 
 	public Retriever getRetriever() {

@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.springframework.ai.document.Document;
@@ -94,6 +95,14 @@ import org.springframework.web.util.UriUtils;
  * <p>Writing an ACL needs the {@code ManageSecurity} permission, which {@code Everything}
  * includes. Give the store account {@code Everything} on {@code basePath}.</p>
  *
+ * <h2>End users</h2>
+ * <p>A search runs as the store account, unless an end user is bound with
+ * {@link OpenArchIdentity#callAs(OpenArchUser, Supplier)} or supplied by
+ * {@code userSource}. Then the engine call uses that user's credentials, and Hyland OpenArch
+ * returns only what the user may read. With {@code requireUser(true)}, a search with no end user
+ * fails instead of running as the store account. Writes always run as the store account, unless
+ * they run inside {@code callAs}.</p>
+ *
  * <h2>Consistency</h2>
  * <p>The Hyland OpenArch query index is eventually consistent. With
  * {@code waitForIndexing(true)} (the default), each write waits for the index before it
@@ -156,6 +165,10 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	private final boolean hybridSearch;
 
+	private final boolean requireUser;
+
+	private final Supplier<OpenArchUser> userSource;
+
 	private final String accountName;
 
 	private final FilterExpressionConverter filterConverter = new OpenArchFilterExpressionConverter();
@@ -165,7 +178,8 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	protected OpenArchVectorStore(Builder builder) {
 		super(builder);
-		this.restClient = builder.restClient;
+		// The interceptor sends the credentials of a bound end user instead of the store account.
+		this.restClient = builder.restClient.mutate().requestInterceptor(OpenArchIdentity.INTERCEPTOR).build();
 		this.basePath = normalizePath(builder.basePath);
 		this.collection = builder.collection;
 		this.embeddingType = builder.embeddingType;
@@ -174,6 +188,8 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 		this.indexDimensions = builder.indexDimensions;
 		this.readersOnly = builder.readersOnly;
 		this.hybridSearch = builder.hybridSearch;
+		this.requireUser = builder.requireUser;
+		this.userSource = builder.userSource;
 		this.accountName = builder.accountName;
 	}
 
@@ -360,6 +376,20 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	@Override
 	public List<Document> doSimilaritySearch(SearchRequest request) {
+		Optional<OpenArchUser> bound = OpenArchIdentity.current();
+		if (bound.isPresent()) {
+			return search(request);
+		}
+		OpenArchUser user = this.userSource.get();
+		if (user != null) {
+			return OpenArchIdentity.callAs(user, () -> search(request));
+		}
+		Assert.state(!this.requireUser, "No end user for this search, and requireUser is on: bind one with "
+				+ "OpenArchIdentity.callAs or pass it in the query context under " + OpenArchIdentity.CONTEXT_KEY);
+		return search(request);
+	}
+
+	private List<Document> search(SearchRequest request) {
 		String hxql = scopeQuery();
 		if (request.hasFilterExpression()) {
 			hxql += " AND (" + this.filterConverter.convertExpression(request.getFilterExpression()) + ")";
@@ -663,6 +693,10 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 		private boolean hybridSearch = false;
 
+		private boolean requireUser = false;
+
+		private Supplier<OpenArchUser> userSource = () -> null;
+
 		private Builder(RestClient restClient, EmbeddingModel embeddingModel) {
 			super(embeddingModel);
 			Assert.notNull(restClient, "restClient must not be null");
@@ -727,6 +761,22 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 		 */
 		public Builder hybridSearch(boolean hybridSearch) {
 			this.hybridSearch = hybridSearch;
+			return this;
+		}
+
+		/** A search with no end user fails instead of running as the store account. */
+		public Builder requireUser(boolean requireUser) {
+			this.requireUser = requireUser;
+			return this;
+		}
+
+		/**
+		 * Supplies the end user of a search when none is bound with {@code callAs}, for example
+		 * the logged-in user of the current request. Returns {@code null} when there is none.
+		 */
+		public Builder userSource(Supplier<OpenArchUser> userSource) {
+			Assert.notNull(userSource, "userSource must not be null");
+			this.userSource = userSource;
 			return this;
 		}
 

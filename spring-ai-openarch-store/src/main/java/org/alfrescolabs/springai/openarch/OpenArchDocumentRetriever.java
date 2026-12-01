@@ -38,6 +38,11 @@ import org.springframework.util.StringUtils;
  * that reads the parent metadata. The store computes cosine scores, so
  * {@code similarityThreshold} means the same in both modes.</p>
  *
+ * <h2>End users</h2>
+ * <p>When the query context holds an {@link OpenArchUser} under
+ * {@link OpenArchIdentity#CONTEXT_KEY}, the search runs as that user, so Hyland OpenArch returns
+ * only what the user may read. The context travels with the query to the retrieval thread.</p>
+ *
  * <h2>Filters</h2>
  * <p>The filter of this retriever and a filter from the request are combined with AND. A request
  * sets its filter in the query context under {@link #FILTER_EXPRESSION}, as a
@@ -82,7 +87,12 @@ public final class OpenArchDocumentRetriever implements DocumentRetriever {
 		if (filter != null) {
 			request.filterExpression(filter);
 		}
-		return this.vectorStore.similaritySearch(request.build());
+		SearchRequest search = request.build();
+		// Retrieval may run on another thread than the request: the user comes with the query.
+		if (query.context().get(OpenArchIdentity.CONTEXT_KEY) instanceof OpenArchUser user) {
+			return OpenArchIdentity.callAs(user, () -> this.vectorStore.similaritySearch(search));
+		}
+		return this.vectorStore.similaritySearch(search);
 	}
 
 	private static Filter.Expression requestFilter(Query query) {
