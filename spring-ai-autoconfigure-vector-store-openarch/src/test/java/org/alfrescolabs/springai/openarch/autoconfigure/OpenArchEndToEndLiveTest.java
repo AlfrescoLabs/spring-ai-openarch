@@ -23,7 +23,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+import org.alfrescolabs.springai.openarch.OpenArchDocumentRetriever;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.document.Document;
+import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.boot.SpringBootConfiguration;
@@ -85,6 +90,70 @@ class OpenArchEndToEndLiveTest {
 
 			store.delete(documents.stream().map(Document::getId).toList());
 		}
+	}
+
+	/**
+	 * Modular RAG: a {@link ChatClient} on a local chat model with
+	 * {@link RetrievalAugmentationAdvisor} and the auto-configured
+	 * {@link OpenArchDocumentRetriever}. Optionally set {@code CHAT_MODEL} (default
+	 * {@code ai/smollm2:360M-Q4_K_M}). The test checks the retrieved documents, not the wording
+	 * of the answer.
+	 */
+	@Test
+	void retrievalAugmentationWithTheRetriever() {
+		String collection = "e2e-rag-" + UUID.randomUUID().toString().substring(0, 8);
+		try (ConfigurableApplicationContext context = new SpringApplicationBuilder(App.class)
+			.web(WebApplicationType.NONE)
+			.properties(Map.of("spring.ai.openai.base-url", System.getenv("MODEL_RUNNER_URL"),
+					"spring.ai.openai.api-key", "not-needed", "spring.ai.openai.embedding.model",
+					env("EMBEDDING_MODEL", "ai/mxbai-embed-large"), "spring.ai.openai.chat.model",
+					env("CHAT_MODEL", "ai/smollm2:360M-Q4_K_M"), "spring.ai.openai.chat.max-tokens", "64",
+					"spring.ai.model.image", "none", "spring.ai.model.audio.speech", "none",
+					"spring.ai.model.audio.transcription", "none", "spring.ai.model.moderation", "none"))
+			.properties(Map.of("spring.ai.vectorstore.openarch.url", System.getenv("OPENARCH_URL"),
+					"spring.ai.vectorstore.openarch.username", env("OPENARCH_USER", "admin"),
+					"spring.ai.vectorstore.openarch.password", env("OPENARCH_PASSWORD", "password"),
+					"spring.ai.vectorstore.openarch.collection", collection,
+					"spring.ai.vectorstore.openarch.embedding-type", "mxbai-embed-large",
+					"spring.ai.vectorstore.openarch.initialize-schema", "true",
+					"spring.ai.vectorstore.openarch.hybrid-search", "true",
+					"spring.ai.vectorstore.openarch.retriever.enabled", "true",
+					"spring.ai.vectorstore.openarch.retriever.top-k", "2"))
+			.run()) {
+
+			VectorStore store = context.getBean(VectorStore.class);
+			List<Document> documents = List.of(
+					doc("Knead the dough for ten minutes, let it rise for an hour, then bake at 220 C.", "cooking"),
+					doc("The invoice is due within 30 days. Late payments add a 2 percent fee.", "finance"),
+					doc("A sourdough starter needs flour and water every day to stay active.", "cooking"));
+			store.add(documents);
+
+			ChatClient chat = context.getBean(ChatClient.Builder.class)
+				.defaultAdvisors(RetrievalAugmentationAdvisor.builder()
+					.documentRetriever(context.getBean(OpenArchDocumentRetriever.class))
+					.build())
+				.build();
+
+			ChatClientResponse bread = chat.prompt().user("How do I make bread at home?").call().chatClientResponse();
+			System.out.println("rag answer: " + bread.chatResponse().getResult().getOutput().getText());
+			assertThat(retrieved(bread)).hasSize(2).allSatisfy(d -> assertThat(d.getMetadata()).containsEntry("topic", "cooking"));
+
+			// A request filter narrows the retriever: only finance documents, whatever the question.
+			ChatClientResponse filtered = chat.prompt()
+				.user("How do I make bread at home?")
+				.advisors(a -> a.param(OpenArchDocumentRetriever.FILTER_EXPRESSION, "topic == 'finance'"))
+				.call()
+				.chatClientResponse();
+			assertThat(retrieved(filtered)).singleElement()
+				.satisfies(d -> assertThat(d.getMetadata()).containsEntry("topic", "finance"));
+
+			store.delete(documents.stream().map(Document::getId).toList());
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Document> retrieved(ChatClientResponse response) {
+		return (List<Document>) response.context().get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT);
 	}
 
 	private static Document doc(String text, String topic) {

@@ -71,6 +71,9 @@ public class OpenArchVectorStoreProperties {
 	 */
 	private boolean hybridSearch = false;
 
+	/** The {@code OpenArchDocumentRetriever} bean for modular RAG. */
+	private final Retriever retriever = new Retriever();
+
 	public String getUrl() {
 		return this.url;
 	}
@@ -165,6 +168,48 @@ public class OpenArchVectorStoreProperties {
 
 	public void setHybridSearch(boolean hybridSearch) {
 		this.hybridSearch = hybridSearch;
+	}
+
+	public Retriever getRetriever() {
+		return this.retriever;
+	}
+
+	/** Settings of the {@code OpenArchDocumentRetriever} bean. */
+	public static class Retriever {
+
+		/** Create the retriever bean. Needs {@code spring-ai-rag} on the classpath. */
+		private boolean enabled = false;
+
+		/** Number of documents per query. */
+		private int topK = 4;
+
+		/** Minimum cosine similarity, from 0 to 1. */
+		private double similarityThreshold = 0.0;
+
+		public boolean isEnabled() {
+			return this.enabled;
+		}
+
+		public void setEnabled(boolean enabled) {
+			this.enabled = enabled;
+		}
+
+		public int getTopK() {
+			return this.topK;
+		}
+
+		public void setTopK(int topK) {
+			this.topK = topK;
+		}
+
+		public double getSimilarityThreshold() {
+			return this.similarityThreshold;
+		}
+
+		public void setSimilarityThreshold(double similarityThreshold) {
+			this.similarityThreshold = similarityThreshold;
+		}
+
 	}
 
 }

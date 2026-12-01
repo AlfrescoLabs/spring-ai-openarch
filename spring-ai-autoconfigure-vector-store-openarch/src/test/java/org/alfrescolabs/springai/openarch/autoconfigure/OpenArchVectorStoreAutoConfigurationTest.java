@@ -16,6 +16,7 @@
 
 package org.alfrescolabs.springai.openarch.autoconfigure;
 
+import org.alfrescolabs.springai.openarch.OpenArchDocumentRetriever;
 import org.alfrescolabs.springai.openarch.OpenArchVectorStore;
 import org.junit.jupiter.api.Test;
 
@@ -53,6 +54,36 @@ class OpenArchVectorStoreAutoConfigurationTest {
 				assertThat(properties.getCollection()).isEqualTo("books");
 				assertThat(properties.getIndexDimensions()).isEqualTo(768);
 			});
+	}
+
+	@Test
+	void retrieverIsOffByDefault() {
+		this.runner.run(context -> assertThat(context).doesNotHaveBean(OpenArchDocumentRetriever.class));
+	}
+
+	@Test
+	void retrieverWhenEnabled() {
+		this.runner
+			.withPropertyValues("spring.ai.vectorstore.openarch.retriever.enabled=true",
+					"spring.ai.vectorstore.openarch.retriever.top-k=6",
+					"spring.ai.vectorstore.openarch.retriever.similarity-threshold=0.55",
+					"spring.ai.vectorstore.openarch.hybrid-search=true")
+			.run(context -> {
+				assertThat(context).hasSingleBean(OpenArchDocumentRetriever.class);
+				OpenArchVectorStoreProperties properties = context.getBean(OpenArchVectorStoreProperties.class);
+				assertThat(properties.getRetriever().getTopK()).isEqualTo(6);
+				assertThat(properties.getRetriever().getSimilarityThreshold()).isEqualTo(0.55);
+				assertThat(properties.isHybridSearch()).isTrue();
+			});
+	}
+
+	@Test
+	void retrieverNeedsSpringAiRag() {
+		this.runner.withPropertyValues("spring.ai.vectorstore.openarch.retriever.enabled=true")
+			.withClassLoader(new org.springframework.boot.test.context.FilteredClassLoader(
+					org.springframework.ai.rag.retrieval.search.DocumentRetriever.class))
+			.run(context -> assertThat(context).doesNotHaveBean(OpenArchDocumentRetriever.class)
+				.hasSingleBean(OpenArchVectorStore.class));
 	}
 
 	@Test

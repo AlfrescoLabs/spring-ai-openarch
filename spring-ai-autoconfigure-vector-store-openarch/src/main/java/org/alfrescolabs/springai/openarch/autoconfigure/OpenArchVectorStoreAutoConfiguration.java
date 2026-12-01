@@ -17,6 +17,7 @@
 package org.alfrescolabs.springai.openarch.autoconfigure;
 
 import io.micrometer.observation.ObservationRegistry;
+import org.alfrescolabs.springai.openarch.OpenArchDocumentRetriever;
 import org.alfrescolabs.springai.openarch.OpenArchVectorStore;
 
 import org.springframework.ai.embedding.BatchingStrategy;
@@ -31,6 +32,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
@@ -87,6 +89,25 @@ public class OpenArchVectorStoreAutoConfiguration {
 			.observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
 			.customObservationConvention(customObservationConvention.getIfAvailable(() -> null))
 			.build();
+	}
+
+	/** The retriever for {@code RetrievalAugmentationAdvisor}, with {@code retriever.enabled=true}. */
+	@Configuration(proxyBeanMethods = false)
+	@ConditionalOnClass(name = "org.springframework.ai.rag.retrieval.search.DocumentRetriever")
+	@ConditionalOnProperty(prefix = OpenArchVectorStoreProperties.PREFIX + ".retriever", name = "enabled",
+			havingValue = "true")
+	static class RetrieverConfiguration {
+
+		@Bean
+		@ConditionalOnMissingBean
+		OpenArchDocumentRetriever openArchDocumentRetriever(OpenArchVectorStore vectorStore,
+				OpenArchVectorStoreProperties properties) {
+			return OpenArchDocumentRetriever.builder(vectorStore)
+				.topK(properties.getRetriever().getTopK())
+				.similarityThreshold(properties.getRetriever().getSimilarityThreshold())
+				.build();
+		}
+
 	}
 
 }

@@ -91,9 +91,34 @@ All properties start with `spring.ai.vectorstore.openarch`.
 | `initialize-schema` | `false` | Create the base path folders on startup |
 | `wait-for-indexing` | `true` | Wait for the search index after each write |
 | `hybrid-search` | `false` | Also match the query text as keywords (see [Hybrid search](#hybrid-search)) |
+| `retriever.enabled` | `false` | Create an `OpenArchDocumentRetriever` bean (needs `spring-ai-rag`, see [Modular RAG](#modular-rag)) |
+| `retriever.top-k` | `4` | Documents per query for the retriever |
+| `retriever.similarity-threshold` | `0.0` | Minimum cosine similarity for the retriever |
 | `readers-only` | `false` | Documents that name readers do not inherit the grants of the base path folder (see [Readers](#readers)) |
 
 The store is active when `spring.ai.vectorstore.type` is `openarch` or is not set.
+
+## Modular RAG
+
+`OpenArchDocumentRetriever` is a Spring AI `DocumentRetriever` for `RetrievalAugmentationAdvisor`. Add `spring-ai-rag`, set `spring.ai.vectorstore.openarch.retriever.enabled=true`, and use the bean:
+
+```java
+ChatClient chatClient = chatClientBuilder
+        .defaultAdvisors(RetrievalAugmentationAdvisor.builder()
+                .documentRetriever(openArchDocumentRetriever)
+                .build())
+        .build();
+
+String answer = chatClient.prompt()
+        .user("How do I make bread at home?")
+        .advisors(a -> a.param(OpenArchDocumentRetriever.FILTER_EXPRESSION, "topic == 'cooking'"))
+        .call()
+        .content();
+```
+
+- Each question is one search of the store: one engine call for the passages, vector only or [hybrid](#hybrid-search) as the store is configured, plus one call for their metadata.
+- A filter from the request (`FILTER_EXPRESSION`, as text or as a `Filter.Expression`) is combined with the filter of the retriever using AND. It can narrow the results, never widen them. In Spring AI's `VectorStoreDocumentRetriever`, the request filter replaces the configured one.
+- Without Spring Boot: `OpenArchDocumentRetriever.builder(store).topK(4).similarityThreshold(0.55).filterExpression(...).build()`.
 
 ## Without Spring Boot
 
