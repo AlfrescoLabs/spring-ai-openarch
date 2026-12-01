@@ -90,6 +90,7 @@ All properties start with `spring.ai.vectorstore.openarch`.
 | `index-dimensions` | `1024` | Vector size of the engine index |
 | `initialize-schema` | `false` | Create the base path folders on startup |
 | `wait-for-indexing` | `true` | Wait for the search index after each write |
+| `hybrid-search` | `false` | Also match the query text as keywords (see [Hybrid search](#hybrid-search)) |
 | `readers-only` | `false` | Documents that name readers do not inherit the grants of the base path folder (see [Readers](#readers)) |
 
 The store is active when `spring.ai.vectorstore.type` is `openarch` or is not set.
@@ -143,11 +144,22 @@ Filter expressions are translated to HXQL, the query language of Hyland OpenArch
 
 Keys must be plain identifiers: letters, digits and underscores, with dots between parts. Other keys are rejected, because a key is written into the query text. String values are escaped. Numbers and booleans are written as they are, and any other value is written as an escaped string.
 
+## Hybrid search
+
+Vector search finds text with the same meaning, but it can miss exact terms such as product codes, names and ids. With `hybrid-search=true` (or `hybridSearch(true)` on the builder), each search also sends the query text as keywords. Hyland OpenArch then runs the vector search and a keyword match on the passage text in one call, and fuses the two ranked lists with Reciprocal Rank Fusion (RRF).
+
+- The result is a union, not a filter: a passage found by meaning alone still comes back, and a passage with the exact term can rank first even when its meaning is far from the question.
+- The engine analyzes the keywords (it drops common English words and matches word forms) and matches any of them.
+- The permissions of Hyland OpenArch and the filter expression apply to both lists.
+- Scores stay cosine similarities (see [Scores](#scores)), so `similarityThreshold` means the same with and without hybrid search. A high threshold can drop a passage that was found only by its keywords.
+
 ## Scores
 
-The engine ranks by Euclidean distance. It returns `score = 1 / (1 + d2)`, where `d2` is the squared distance. The store sets this value as the document score, and `d2` as the `distance` metadata.
+The document score is the cosine similarity between the query vector and the passage vector. The store computes it from the vector that comes with each hit, so it costs no extra call. The `distance` metadata is `1 - score`.
 
-This scale is different from cosine similarity. An identical vector scores 1.0. Two orthogonal unit vectors score 0.33. With `ai/mxbai-embed-large`, good matches score about 0.55 to 0.6. Choose `similarityThreshold` on this scale: a value near 0.5 is a good start, while 0.7 or 0.8 can return nothing.
+The results keep the order of the engine. The engine score is in the `openarch_score` metadata: `1 / (1 + d2)` for vector search, where `d2` is the squared Euclidean distance, and an RRF value (about 0.016 to 0.033) for hybrid search.
+
+With `ai/mxbai-embed-large`, good matches score about 0.6 to 0.65. A `similarityThreshold` near 0.55 is a good start.
 
 ## Vector size
 

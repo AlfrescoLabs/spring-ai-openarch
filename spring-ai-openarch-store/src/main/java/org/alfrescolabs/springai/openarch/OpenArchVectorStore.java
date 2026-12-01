@@ -66,11 +66,18 @@ import org.springframework.web.util.UriUtils;
  * {@code /api/upload}. Hyland OpenArch indexes that row and serves it from
  * {@code POST /api/query/embeddings}.</p>
  *
+ * <h2>Hybrid search</h2>
+ * <p>With {@code hybridSearch(true)}, each search also sends the query text as keywords
+ * ({@code chunkFTS}). The engine runs the vector search and a keyword match on the passage text
+ * in one call and fuses the two ranked lists with Reciprocal Rank Fusion. The result is a union:
+ * a passage found by meaning alone still comes back.</p>
+ *
  * <h2>Scores</h2>
- * <p>The engine ranks by Euclidean distance and returns {@code score = 1 / (1 + d2)}, where
- * {@code d2} is the squared distance. The document score is that value, and the
- * {@code distance} metadata is {@code d2}. For unit vectors, {@code d2 = 2 - 2 * cosine}, so a
- * cosine of 0 gives a score of 1/3. Choose {@code similarityThreshold} on this scale.</p>
+ * <p>The document score is the cosine similarity between the query vector and the passage
+ * vector, computed by the store from the vector that comes with each hit. It means the same with
+ * and without hybrid search, so one {@code similarityThreshold} fits both. The {@code distance}
+ * metadata is {@code 1 - score}. The results keep the engine order, and the engine score (an RRF
+ * value in hybrid mode) is in the {@value #ENGINE_SCORE_METADATA_KEY} metadata.</p>
  *
  * <h2>Connection</h2>
  * <p>The {@link RestClient} must carry the engine base URL, the credentials and the
@@ -112,6 +119,9 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 	/** Metadata key with the user and group names that may read a document. */
 	public static final String READERS_METADATA_KEY = "openarch_readers";
 
+	/** Metadata key with the score of the engine: {@code 1 / (1 + d2)}, or an RRF value in hybrid mode. */
+	public static final String ENGINE_SCORE_METADATA_KEY = "openarch_score";
+
 	/** The Hyland OpenArch principal that every user has. */
 	public static final String EVERYONE = "__Everyone__";
 
@@ -144,6 +154,8 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	private final boolean readersOnly;
 
+	private final boolean hybridSearch;
+
 	private final String accountName;
 
 	private final FilterExpressionConverter filterConverter = new OpenArchFilterExpressionConverter();
@@ -161,6 +173,7 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 		this.waitForIndexing = builder.waitForIndexing;
 		this.indexDimensions = builder.indexDimensions;
 		this.readersOnly = builder.readersOnly;
+		this.hybridSearch = builder.hybridSearch;
 		this.accountName = builder.accountName;
 	}
 
@@ -352,12 +365,18 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 			hxql += " AND (" + this.filterConverter.convertExpression(request.getFilterExpression()) + ")";
 		}
 
+		float[] queryVector = pad(this.embeddingModel.embed(request.getQuery()));
 		Map<String, Object> vectorQuery = new LinkedHashMap<>();
-		vectorQuery.put("vector", toDoubles(pad(this.embeddingModel.embed(request.getQuery()))));
+		vectorQuery.put("vector", toDoubles(queryVector));
 		vectorQuery.put("embeddingType", this.embeddingType);
 		vectorQuery.put("query", hxql);
 		vectorQuery.put("limit", request.getTopK());
 		vectorQuery.put("offset", 0);
+		boolean hybrid = this.hybridSearch && !request.getQuery().isBlank();
+		if (hybrid) {
+			// The engine analyzes the text (stop words, stemming) and matches any of its terms.
+			vectorQuery.put("chunkFTS", request.getQuery());
+		}
 
 		Map<String, Object> result = this.restClient.post()
 			.uri("/api/query/embeddings")
@@ -366,31 +385,37 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 			.retrieve()
 			.body(JSON_MAP);
 
-		List<Map<String, Object>> hits = listOf(result, "embeddings").stream()
-			.filter(hit -> score(hit) >= request.getSimilarityThreshold())
-			.toList();
+		List<ScoredHit> hits = new ArrayList<>();
+		for (Map<String, Object> hit : listOf(result, "embeddings")) {
+			double similarity = similarity(hit, queryVector, hybrid);
+			if (similarity >= request.getSimilarityThreshold()) {
+				hits.add(new ScoredHit(hit, similarity));
+			}
+		}
 		if (hits.isEmpty()) {
 			return List.of();
 		}
 
 		// The embeddings index returns the parent sys_id but not its metadata: read the parents in one query.
 		Map<String, Map<String, Object>> parents = readParents(
-				hits.stream().map(hit -> (String) hit.get("sysembed_docId")).distinct().toList());
+				hits.stream().map(scored -> (String) scored.hit().get("sysembed_docId")).distinct().toList());
 
 		List<Document> documents = new ArrayList<>(hits.size());
-		for (Map<String, Object> hit : hits) {
+		for (ScoredHit scored : hits) {
+			Map<String, Object> hit = scored.hit();
 			Map<String, Object> parent = parents.get((String) hit.get("sysembed_docId"));
 			if (parent == null) {
 				continue;
 			}
-			double score = score(hit);
+			double similarity = scored.similarity();
 			Map<String, Object> metadata = new HashMap<>(mapOf(parent, "cin_ingestProperties"));
-			metadata.put(DocumentMetadata.DISTANCE.value(), (score > 0) ? (1.0 / score) - 1.0 : Double.MAX_VALUE);
+			metadata.put(DocumentMetadata.DISTANCE.value(), 1.0 - similarity);
+			metadata.put(ENGINE_SCORE_METADATA_KEY, score(hit));
 			documents.add(Document.builder()
 				.id((String) parent.get("cin_id"))
 				.text((String) hit.get("sysembed_text"))
 				.metadata(metadata)
-				.score(score)
+				.score(similarity)
 				.build());
 		}
 		return documents;
@@ -563,6 +588,34 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 		return (vector.length == this.indexDimensions) ? vector : java.util.Arrays.copyOf(vector, this.indexDimensions);
 	}
 
+	/** A hit of the embeddings query with its cosine similarity to the query. */
+	private record ScoredHit(Map<String, Object> hit, double similarity) {
+	}
+
+	/**
+	 * Cosine similarity of the hit to the query, from the vector that comes with the hit. Without
+	 * that vector, a vector-only score converts back for unit vectors ({@code d2 = 2 - 2 cos}); a
+	 * hybrid score cannot, because an RRF value depends on ranks only.
+	 */
+	private static double similarity(Map<String, Object> hit, float[] query, boolean hybrid) {
+		if (hit.get("sysembed_vector") instanceof List<?> vector && !vector.isEmpty()) {
+			double dot = 0;
+			double hitNorm = 0;
+			double queryNorm = 0;
+			for (int i = 0; i < Math.max(vector.size(), query.length); i++) {
+				double h = (i < vector.size() && vector.get(i) instanceof Number n) ? n.doubleValue() : 0.0;
+				double q = (i < query.length) ? query[i] : 0.0;
+				dot += h * q;
+				hitNorm += h * h;
+				queryNorm += q * q;
+			}
+			return (hitNorm == 0 || queryNorm == 0) ? 0.0 : dot / Math.sqrt(hitNorm * queryNorm);
+		}
+		Assert.state(!hybrid, "Hyland OpenArch returned no passage vector, which hybrid search needs for its scores");
+		double score = score(hit);
+		return (score > 0) ? (3.0 - 1.0 / score) / 2.0 : -1.0;
+	}
+
 	private static double score(Map<String, Object> hit) {
 		Object value = hit.get("sysembed_score");
 		return (value instanceof Number number) ? number.doubleValue() : 0.0;
@@ -607,6 +660,8 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 		private boolean readersOnly = false;
 
 		private String accountName;
+
+		private boolean hybridSearch = false;
 
 		private Builder(RestClient restClient, EmbeddingModel embeddingModel) {
 			super(embeddingModel);
@@ -663,6 +718,15 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 		 */
 		public Builder readersOnly(boolean readersOnly) {
 			this.readersOnly = readersOnly;
+			return this;
+		}
+
+		/**
+		 * Also matches the query text as keywords on the passage text, in the same engine call.
+		 * The engine fuses both rankings. Scores stay cosine similarities.
+		 */
+		public Builder hybridSearch(boolean hybridSearch) {
+			this.hybridSearch = hybridSearch;
 			return this;
 		}
 

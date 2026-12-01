@@ -81,6 +81,7 @@ public class OpenArchVectorStoreAutoConfiguration {
 			.initializeSchema(properties.isInitializeSchema())
 			.waitForIndexing(properties.isWaitForIndexing())
 			.readersOnly(properties.isReadersOnly())
+			.hybridSearch(properties.isHybridSearch())
 			.accountName(properties.getUsername())
 			.batchingStrategy(batchingStrategy)
 			.observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))

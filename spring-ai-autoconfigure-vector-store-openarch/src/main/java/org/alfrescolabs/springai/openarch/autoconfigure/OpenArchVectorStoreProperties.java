@@ -65,6 +65,12 @@ public class OpenArchVectorStoreProperties {
 	 */
 	private boolean readersOnly = false;
 
+	/**
+	 * Also match the query text as keywords on the passage text. The engine fuses vector and
+	 * keyword results in one call.
+	 */
+	private boolean hybridSearch = false;
+
 	public String getUrl() {
 		return this.url;
 	}
@@ -151,6 +157,14 @@ public class OpenArchVectorStoreProperties {
 
 	public void setReadersOnly(boolean readersOnly) {
 		this.readersOnly = readersOnly;
+	}
+
+	public boolean isHybridSearch() {
+		return this.hybridSearch;
+	}
+
+	public void setHybridSearch(boolean hybridSearch) {
+		this.hybridSearch = hybridSearch;
 	}
 
 }

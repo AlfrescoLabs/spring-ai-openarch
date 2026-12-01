@@ -118,12 +118,13 @@ class OpenArchVectorStoreTest {
 		this.server.expect(requestTo(URL + "/api/query/embeddings"))
 			.andExpect(jsonPath("$.embeddingType").value("spring-ai"))
 			.andExpect(jsonPath("$.limit").value(2))
+			.andExpect(jsonPath("$.chunkFTS").doesNotExist())
 			.andExpect(jsonPath("$.query").value("SELECT * FROM SysFile WHERE cin_sourceId = 'spring-ai:books'"
 					+ " AND (cin_ingestProperties.author = 'ana')"))
 			.andRespond(withSuccess("""
 					{"embeddings": [
-					  {"sysembed_docId": "p1", "sysembed_text": "hello", "sysembed_score": 0.9},
-					  {"sysembed_docId": "p2", "sysembed_text": "low", "sysembed_score": 0.1}
+					  {"sysembed_docId": "p1", "sysembed_text": "hello", "sysembed_score": 0.9, "sysembed_vector": [0.2, 0.4]},
+					  {"sysembed_docId": "p2", "sysembed_text": "low", "sysembed_score": 0.1, "sysembed_vector": [0.2, -0.1]}
 					]}
 					""", MediaType.APPLICATION_JSON));
 		this.server.expect(requestTo(URL + "/api/query"))
@@ -145,10 +146,76 @@ class OpenArchVectorStoreTest {
 		assertThat(results).singleElement().satisfies(doc -> {
 			assertThat(doc.getId()).isEqualTo("doc-1");
 			assertThat(doc.getText()).isEqualTo("hello");
-			assertThat(doc.getScore()).isEqualTo(0.9);
+			// Cosine of [0.1, 0.2] (padded to 1024) and [0.2, 0.4]; the engine score is metadata.
+			assertThat(doc.getScore()).isCloseTo(1.0, org.assertj.core.data.Offset.offset(1e-6));
+			assertThat((Double) doc.getMetadata().get("distance")).isCloseTo(0.0, org.assertj.core.data.Offset.offset(1e-6));
+			assertThat(doc.getMetadata()).containsEntry(OpenArchVectorStore.ENGINE_SCORE_METADATA_KEY, 0.9);
 			assertThat(doc.getMetadata()).containsEntry("author", "ana");
 		});
 		this.server.verify();
+	}
+
+	@Test
+	void hybridSearchSendsTheQueryTextAsKeywordsAndKeepsCosineScores() {
+		OpenArchVectorStore hybrid = OpenArchVectorStore.builder(this.restClient, new FixedEmbeddingModel())
+			.collection("books")
+			.hybridSearch(true)
+			.build();
+		// RRF scores are small, but the threshold applies to the cosine similarity.
+		this.server.expect(requestTo(URL + "/api/query/embeddings"))
+			.andExpect(jsonPath("$.chunkFTS").value("invoice ZX-42"))
+			.andRespond(withSuccess("""
+					{"embeddings": [
+					  {"sysembed_docId": "p1", "sysembed_text": "ZX-42", "sysembed_score": 0.0328, "sysembed_vector": [0.1, 0.2]},
+					  {"sysembed_docId": "p2", "sysembed_text": "far", "sysembed_score": 0.0161, "sysembed_vector": [-0.2, 0.1]}
+					]}
+					""", MediaType.APPLICATION_JSON));
+		this.server.expect(requestTo(URL + "/api/query"))
+			.andRespond(withSuccess("""
+					{"documents": [{"sys_id": "p1", "cin_id": "doc-1", "cin_ingestProperties": {}}]}
+					""", MediaType.APPLICATION_JSON));
+
+		List<Document> results = hybrid.similaritySearch(
+				SearchRequest.builder().query("invoice ZX-42").topK(5).similarityThreshold(0.5).build());
+
+		assertThat(results).singleElement().satisfies(doc -> {
+			assertThat(doc.getScore()).isCloseTo(1.0, org.assertj.core.data.Offset.offset(1e-6));
+			assertThat(doc.getMetadata()).containsEntry(OpenArchVectorStore.ENGINE_SCORE_METADATA_KEY, 0.0328);
+		});
+		this.server.verify();
+	}
+
+	@Test
+	void withoutPassageVectorsAVectorScoreConvertsForUnitVectors() {
+		this.server.expect(requestTo(URL + "/api/query/embeddings"))
+			.andRespond(withSuccess("""
+					{"embeddings": [{"sysembed_docId": "p1", "sysembed_text": "hello", "sysembed_score": 0.5}]}
+					""", MediaType.APPLICATION_JSON));
+		this.server.expect(requestTo(URL + "/api/query"))
+			.andRespond(withSuccess("""
+					{"documents": [{"sys_id": "p1", "cin_id": "doc-1", "cin_ingestProperties": {}}]}
+					""", MediaType.APPLICATION_JSON));
+
+		// score 1 / (1 + d2) = 0.5 means d2 = 1, so cos = 1 - d2 / 2 = 0.5.
+		assertThat(this.store.similaritySearch(SearchRequest.builder().query("hi").topK(1).build()))
+			.singleElement()
+			.satisfies(doc -> assertThat(doc.getScore()).isCloseTo(0.5, org.assertj.core.data.Offset.offset(1e-9)));
+		this.server.verify();
+	}
+
+	@Test
+	void hybridSearchWithoutPassageVectorsFails() {
+		OpenArchVectorStore hybrid = OpenArchVectorStore.builder(this.restClient, new FixedEmbeddingModel())
+			.hybridSearch(true)
+			.build();
+		this.server.expect(requestTo(URL + "/api/query/embeddings"))
+			.andRespond(withSuccess("""
+					{"embeddings": [{"sysembed_docId": "p1", "sysembed_text": "hello", "sysembed_score": 0.03}]}
+					""", MediaType.APPLICATION_JSON));
+
+		assertThatThrownBy(() -> hybrid.similaritySearch(SearchRequest.builder().query("hi").build()))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("passage vector");
 	}
 
 	@Test
