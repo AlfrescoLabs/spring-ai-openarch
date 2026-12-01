@@ -6,7 +6,7 @@ Hyland OpenArch is an open source content repository. It stores documents with m
 
 > This is an AlfrescoLabs project. It is not an official Hyland product, and Hyland does not officially support it.
 
-**Status:** proof of concept. No release is published yet. Tested with Spring AI 2.0.0, Spring Boot 4.0.7 and Hyland OpenArch 1.0.90.
+**Status:** proof of concept. No release is published yet. Tested with Spring AI 2.1.0, Spring Boot 4.2.0 and Hyland OpenArch 1.0.90.
 
 ## Modules
 
