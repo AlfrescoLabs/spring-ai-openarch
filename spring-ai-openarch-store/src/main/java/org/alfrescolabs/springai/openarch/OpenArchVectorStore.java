@@ -30,6 +30,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+
 import org.springframework.ai.document.Document;
 import org.springframework.ai.document.DocumentMetadata;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -170,6 +173,8 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	private final Supplier<OpenArchUser> userSource;
 
+	private final ObservationRegistry observationRegistry;
+
 	private final String accountName;
 
 	private final FilterExpressionConverter filterConverter = new OpenArchFilterExpressionConverter();
@@ -191,6 +196,7 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 		this.hybridSearch = builder.hybridSearch;
 		this.requireUser = builder.requireUser;
 		this.userSource = builder.userSource;
+		this.observationRegistry = builder.getObservationRegistry();
 		this.accountName = builder.accountName;
 	}
 
@@ -461,14 +467,16 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 			.retrieve()
 			.body(JSON_MAP);
 
+		List<Map<String, Object>> passages = listOf(result, "embeddings");
 		List<ScoredHit> hits = new ArrayList<>();
-		for (Map<String, Object> hit : listOf(result, "embeddings")) {
+		for (Map<String, Object> hit : passages) {
 			double similarity = similarity(hit, queryVector, hybrid);
 			if (similarity >= request.getSimilarityThreshold()) {
 				hits.add(new ScoredHit(hit, similarity));
 			}
 		}
 		if (hits.isEmpty()) {
+			observe(hybrid, 1, passages.size(), 0);
 			return List.of();
 		}
 
@@ -494,7 +502,23 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 				.score(similarity)
 				.build());
 		}
+		observe(hybrid, 2, passages.size(), documents.size());
 		return documents;
+	}
+
+	/** Adds the facts of a search to the current vector store observation, if any. */
+	private void observe(boolean hybrid, int engineCalls, int passages, int results) {
+		Observation observation = (this.observationRegistry != null) ? this.observationRegistry.getCurrentObservation()
+				: null;
+		if (observation == null || !(observation.getContext() instanceof VectorStoreObservationContext)) {
+			return;
+		}
+		observation.lowCardinalityKeyValue("openarch.search.mode", hybrid ? "hybrid" : "vector")
+			.lowCardinalityKeyValue("openarch.search.identity",
+					OpenArchIdentity.current().isPresent() ? "end-user" : "service")
+			.highCardinalityKeyValue("openarch.engine.calls", String.valueOf(engineCalls))
+			.highCardinalityKeyValue("openarch.search.hits", String.valueOf(passages))
+			.highCardinalityKeyValue("openarch.search.results", String.valueOf(results));
 	}
 
 	@Override
@@ -881,6 +905,10 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 		@Override
 		public OpenArchVectorStore build() {
+			if (getCustomObservationConvention() == null) {
+				// Keeps the questions of users out of traces by default.
+				customObservationConvention(new OpenArchObservationConvention(false));
+			}
 			Assert.isTrue(!this.readersOnly || (this.accountName != null && !this.accountName.isBlank()),
 					"readersOnly needs accountName, the user of the store account");
 			return new OpenArchVectorStore(this);

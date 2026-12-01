@@ -57,6 +57,15 @@ class OpenArchVectorStoreAutoConfigurationTest {
 	}
 
 	@Test
+	void observationsLeaveTheQueryOutUnlessAsked() {
+		this.runner.run(context -> assertThat(context.getBean(OpenArchVectorStoreProperties.class).getObservations()
+			.isIncludeQuery()).isFalse());
+		this.runner.withPropertyValues("spring.ai.vectorstore.openarch.observations.include-query=true")
+			.run(context -> assertThat(context.getBean(OpenArchVectorStoreProperties.class).getObservations()
+				.isIncludeQuery()).isTrue());
+	}
+
+	@Test
 	void retrieverIsOffByDefault() {
 		this.runner.run(context -> assertThat(context).doesNotHaveBean(OpenArchDocumentRetriever.class));
 	}

@@ -81,6 +81,9 @@ public class OpenArchVectorStoreProperties {
 	/** The {@code OpenArchDocumentRetriever} bean for modular RAG. */
 	private final Retriever retriever = new Retriever();
 
+	/** Observations (traces and metrics) of the store. */
+	private final Observations observations = new Observations();
+
 	public String getUrl() {
 		return this.url;
 	}
@@ -193,6 +196,29 @@ public class OpenArchVectorStoreProperties {
 
 		/** The logged-in end user. Logins are checked by the engine. A search with no user fails. */
 		ENGINE_LOGIN
+
+	}
+
+	public Observations getObservations() {
+		return this.observations;
+	}
+
+	/** Observation settings. */
+	public static class Observations {
+
+		/**
+		 * Record the query text in each search span ({@code db.vector.query.content}). Off by
+		 * default: with per-user search, these are the questions of your users.
+		 */
+		private boolean includeQuery = false;
+
+		public boolean isIncludeQuery() {
+			return this.includeQuery;
+		}
+
+		public void setIncludeQuery(boolean includeQuery) {
+			this.includeQuery = includeQuery;
+		}
 
 	}
 

@@ -18,6 +18,7 @@ package org.alfrescolabs.springai.openarch.autoconfigure;
 
 import io.micrometer.observation.ObservationRegistry;
 import org.alfrescolabs.springai.openarch.OpenArchDocumentRetriever;
+import org.alfrescolabs.springai.openarch.OpenArchObservationConvention;
 import org.alfrescolabs.springai.openarch.OpenArchVectorStore;
 
 import org.springframework.ai.embedding.BatchingStrategy;
@@ -96,7 +97,8 @@ public class OpenArchVectorStoreAutoConfiguration {
 			.accountName(properties.getUsername())
 			.batchingStrategy(batchingStrategy)
 			.observationRegistry(observationRegistry.getIfUnique(() -> ObservationRegistry.NOOP))
-			.customObservationConvention(customObservationConvention.getIfAvailable(() -> null))
+			.customObservationConvention(customObservationConvention.getIfAvailable(
+					() -> new OpenArchObservationConvention(properties.getObservations().isIncludeQuery())))
 			.build();
 	}
 

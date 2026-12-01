@@ -95,6 +95,7 @@ All properties start with `spring.ai.vectorstore.openarch`.
 | `retriever.top-k` | `4` | Documents per query for the retriever |
 | `retriever.similarity-threshold` | `0.0` | Minimum cosine similarity for the retriever |
 | `identity` | `service` | Who searches: `service` (the store account) or `engine-login` (the logged-in end user, see [Search as the end user](#search-as-the-end-user)) |
+| `observations.include-query` | `false` | Record the query text in search spans (see [Observations](#observations)) |
 | `readers-only` | `false` | Documents that name readers do not inherit the grants of the base path folder (see [Readers](#readers)) |
 
 The store is active when `spring.ai.vectorstore.type` is `openarch` or is not set.
@@ -210,6 +211,22 @@ The document score is the cosine similarity between the query vector and the pas
 The results keep the order of the engine. The engine score is in the `openarch_score` metadata: `1 / (1 + d2)` for vector search, where `d2` is the squared Euclidean distance, and an RRF value (about 0.016 to 0.033) for hybrid search.
 
 With `ai/mxbai-embed-large`, good matches score about 0.6 to 0.65. A `similarityThreshold` near 0.55 is a good start.
+
+## Observations
+
+The store reports Micrometer observations like the other Spring AI vector stores (span and metric `db.vector.client.operation`, for `add`, `delete` and `query`), when the context has an `ObservationRegistry`. The retriever searches through the store, so its searches are observed too.
+
+Each search span also has these keys:
+
+| Key | Values |
+| --- | --- |
+| `openarch.search.mode` | `vector` or `hybrid` |
+| `openarch.search.identity` | `service` or `end-user` (never the user name) |
+| `openarch.engine.calls` | Engine calls of the search: 2, or 1 when nothing was found |
+| `openarch.search.hits` | Passages that the engine returned |
+| `openarch.search.results` | Documents after the threshold |
+
+Spring AI's default convention writes the query text into each span. With per-user search, those are the questions of your users, so this store leaves the text out. Set `observations.include-query=true` to record it, or give your own `VectorStoreObservationConvention` bean.
 
 ## Vector size
 
