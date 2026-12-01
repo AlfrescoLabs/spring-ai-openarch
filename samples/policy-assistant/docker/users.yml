@@ -1,0 +1,61 @@
+# Users of the policy assistant sample. Synthetic, for local use only. Password = user name.
+#   admin         administrator, used once to create the /policies folder
+#   policy-app    non-admin service account of the app (writes the documents)
+#   ana           HR team
+#   ben           IT team
+#   carla         staff, no team
+administratorsGroups:
+  - administrators
+groups:
+  - id: 5324ec90-ba1e-4030-8e6a-d815c6f3d4b1
+    name: administrators
+  - id: 8d6542c9-50e9-4027-aa10-2cfb2179413f
+    name: members
+  - id: 1c6e2a4f-7b3d-4e9a-8f12-6a5b4c3d2e10
+    name: hr
+  - id: 2d7f3b5a-8c4e-4fab-9a23-7b6c5d4e3f21
+    name: it
+users:
+  - id: 00000000-0000-0000-0000-000000000001
+    username: admin
+    firstName: Admin
+    lastName: User
+    email: admin@example.com
+    password: "{bcrypt}$2a$10$55Rykk8VfPhAsKESlGrxYODgVfDPWPgS01ZBgDOPpKpPOzb6PuT6i"
+    groups:
+      - administrators
+      - members
+  - id: 6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+    username: policy-app
+    firstName: Policy
+    lastName: Assistant
+    email: policy-app@example.com
+    password: "{bcrypt}$2a$10$uiW/VtjcDD01hkFROssji.a6ueT/HzI.M8mf1i4G10hIXoWFk2GMm"
+    groups:
+      - members
+  - id: 7b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e
+    username: ana
+    firstName: Ana
+    lastName: Ruiz
+    email: ana@example.com
+    password: "{bcrypt}$2a$10$AAm34TrNm4HmzlsKzALqtOjI3s9i6cZpCwR7N1d4.SutpcTVYxRuO"
+    groups:
+      - members
+      - hr
+  - id: 8c3d4e5f-6a7b-4c8d-ae9f-1a2b3c4d5e6f
+    username: ben
+    firstName: Ben
+    lastName: Okafor
+    email: ben@example.com
+    password: "{bcrypt}$2a$10$3CVjs7lyMOsnzP8hRHktVuLmgc.yrqJhvh0v3lnCm730/CRhrkU/e"
+    groups:
+      - members
+      - it
+  - id: 9d4e5f6a-7b8c-4d9e-bfa0-2b3c4d5e6f70
+    username: carla
+    firstName: Carla
+    lastName: Weber
+    email: carla@example.com
+    password: "{bcrypt}$2a$10$DaMG94f9zu4BDyxBfu4T4uvWsNsIQEHL6zqMe6jjIoifB1vfXCKY6"
+    groups:
+      - members

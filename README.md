@@ -8,6 +8,10 @@ Hyland OpenArch is an open source content repository. It stores documents with m
 
 **Status:** early release, 0.1.1, published to GitHub Packages. Tested with Spring AI 2.1.0, Spring Boot 4.2.0 and Hyland OpenArch 1.0.90.
 
+## Sample
+
+[samples/policy-assistant](samples/policy-assistant) is a Spring Boot app that answers questions about company policies. Each user gets answers only from the documents they may read. It uses hybrid search, per-user search and modular RAG with local models.
+
 ## Modules
 
 | Module | What it contains |

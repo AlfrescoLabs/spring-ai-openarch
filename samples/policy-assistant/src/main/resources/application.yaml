@@ -1,0 +1,41 @@
+server:
+  port: 8090
+
+spring:
+  ai:
+    openai:
+      # Docker Model Runner on the host. No cloud keys.
+      base-url: ${MODEL_RUNNER_URL:http://localhost:12434/engines/v1}
+      api-key: not-needed
+      embedding:
+        model: ai/mxbai-embed-large
+      chat:
+        model: ${CHAT_MODEL:ai/gemma3:4B-Q4_K_M}
+        temperature: 0.0
+    model:
+      image: none
+      audio:
+        speech: none
+        transcription: none
+      moderation: none
+    vectorstore:
+      openarch:
+        url: ${OPENARCH_URL:http://localhost:8080}
+        username: policy-app
+        password: ${OPENARCH_PASSWORD:policy-app}
+        base-path: /policies
+        collection: policies
+        embedding-type: mxbai-embed-large
+        identity: engine-login
+        hybrid-search: true
+        retriever:
+          enabled: true
+          top-k: 4
+          similarity-threshold: 0.4
+
+policy:
+  ingest-on-startup: true
+  readers:
+    hr: [hr]
+    it: [it]
+    company: [members]

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>org.alfrescolabs.springai.samples</groupId>
+    <artifactId>policy-assistant</artifactId>
+    <version>0.1.0</version>
+    <name>Policy assistant</name>
+    <description>Sample app: answers questions about company policies stored in Hyland OpenArch, per user</description>
+
+    <properties>
+        <java.version>17</java.version>
+        <spring-ai.version>2.1.0</spring-ai.version>
+        <!-- The released starter. To try a local build, run mvn install in the repository root
+             and pass -Dspring-ai-openarch.version=<the version of its POM>. -->
+        <spring-ai-openarch.version>0.1.1</spring-ai-openarch.version>
+    </properties>
+
+    <!-- The starter is on GitHub Packages, which needs a login: see the README. -->
+    <repositories>
+        <repository>
+            <id>github-openarch</id>
+            <url>https://maven.pkg.github.com/AlfrescoLabs/spring-ai-openarch</url>
+        </repository>
+    </repositories>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.alfrescolabs.springai</groupId>
+            <artifactId>spring-ai-starter-vector-store-openarch</artifactId>
+            <version>${spring-ai-openarch.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-rag</artifactId>
+        </dependency>
+        <!-- Docker Model Runner serves an OpenAI-compatible API. -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-tika-document-reader</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
