@@ -1,0 +1,61 @@
+name: Release
+
+# Push a tag vX.Y.Z on a commit whose POM version is X.Y.Z. The workflow tests the build against
+# Hyland OpenArch, publishes the modules to GitHub Packages and makes a draft GitHub release.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # Writes a settings.xml with the server "github" and the workflow token.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          server-id: github
+
+      - name: Check that the tag matches the POM version
+        run: |
+          version=$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the POM version $version"
+            exit 1
+          fi
+
+      - name: Start Hyland OpenArch
+        run: docker compose -f docker/compose.yaml up -d --wait
+
+      - name: Test and publish to GitHub Packages
+        run: mvn -B -Prelease,github deploy
+        env:
+          OPENARCH_URL: http://localhost:8080
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Engine logs
+        if: failure()
+        run: docker compose -f docker/compose.yaml logs --tail 200 openarch-app
+
+      - name: Stop Hyland OpenArch
+        if: always()
+        run: docker compose -f docker/compose.yaml down
+
+      - name: Draft GitHub release
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "spring-ai-openarch ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            spring-ai-openarch-store/target/*.jar \
+            spring-ai-autoconfigure-vector-store-openarch/target/*.jar \
+            spring-ai-starter-vector-store-openarch/target/*.jar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

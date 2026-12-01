@@ -6,7 +6,7 @@ Hyland OpenArch is an open source content repository. It stores documents with m
 
 > This is an AlfrescoLabs project. It is not an official Hyland product, and Hyland does not officially support it.
 
-**Status:** proof of concept. No release is published yet. Tested with Spring AI 2.1.0, Spring Boot 4.2.0 and Hyland OpenArch 1.0.90.
+**Status:** first release, 0.1.0, published to GitHub Packages. Tested with Spring AI 2.1.0, Spring Boot 4.2.0 and Hyland OpenArch 1.0.90.
 
 ## Modules
 
@@ -24,15 +24,40 @@ Hyland OpenArch is an open source content repository. It stores documents with m
 
 ## Spring Boot
 
-Build the project with `mvn install`, then add the starter:
+Add the starter:
 
 ```xml
 <dependency>
     <groupId>org.alfrescolabs.springai</groupId>
     <artifactId>spring-ai-starter-vector-store-openarch</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
 </dependency>
 ```
+
+Releases are on GitHub Packages, not yet on Maven Central. GitHub Packages needs a login even for public packages, so add the repository to your `pom.xml`:
+
+```xml
+<repositories>
+    <repository>
+        <id>github-openarch</id>
+        <url>https://maven.pkg.github.com/AlfrescoLabs/spring-ai-openarch</url>
+    </repository>
+</repositories>
+```
+
+and a GitHub token with the `read:packages` scope to `~/.m2/settings.xml`:
+
+```xml
+<servers>
+    <server>
+        <id>github-openarch</id>
+        <username>YOUR_GITHUB_USER</username>
+        <password>YOUR_TOKEN</password>
+    </server>
+</servers>
+```
+
+Or build from source with `mvn install` and use the version of the POM.
 
 Configure the engine:
 
