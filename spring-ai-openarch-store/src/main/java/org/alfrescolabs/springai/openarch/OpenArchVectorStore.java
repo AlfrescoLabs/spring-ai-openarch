@@ -35,6 +35,7 @@ import org.springframework.ai.document.DocumentMetadata;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.embedding.EmbeddingOptions;
 import org.springframework.ai.vectorstore.AbstractVectorStoreBuilder;
+import org.springframework.ai.vectorstore.EmbeddedDocument;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.ai.vectorstore.filter.FilterExpressionConverter;
@@ -257,17 +258,48 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	@Override
 	public void doAdd(List<Document> documents) {
-		// Resolve every reader first, so an unknown name fails before anything is written.
-		List<List<Map<String, Object>>> acls = documents.stream().map(this::acl).toList();
+		// Resolve every reader first, so an unknown name fails before the embedding calls.
+		documents.forEach(this::acl);
 		List<float[]> vectors = this.embeddingModel.embed(documents, EmbeddingOptions.builder().build(),
 				this.batchingStrategy);
+		List<EmbeddedDocument> embedded = new ArrayList<>(documents.size());
 		for (int i = 0; i < documents.size(); i++) {
-			Document document = documents.get(i);
-			float[] vector = pad(vectors.get(i));
-			// Same id means replace, as in the other Spring AI stores.
-			deleteById(document.getId());
-			String sysId = createParent(document, acls.get(i));
-			createEmbeddingsChild(sysId, document, vector);
+			embedded.add(new EmbeddedDocument(documents.get(i), vectors.get(i)));
+		}
+		writeEmbedded(embedded);
+	}
+
+	@Override
+	protected boolean supportsUpsert() {
+		return true;
+	}
+
+	@Override
+	protected void doUpsert(List<EmbeddedDocument> documents) {
+		writeEmbedded(documents);
+	}
+
+	/**
+	 * Writes documents with their vectors. Same id means replace, as in the other Spring AI
+	 * stores: an existing document is updated in place (metadata, readers, then a new vector
+	 * file), so it is never missing during the replace.
+	 */
+	private void writeEmbedded(List<EmbeddedDocument> documents) {
+		// Resolve every reader first, so an unknown name fails before anything is written.
+		List<List<Map<String, Object>>> acls = documents.stream().map(d -> acl(d.document())).toList();
+		List<float[]> vectors = documents.stream().map(d -> pad(d.embedding())).toList();
+		for (int i = 0; i < documents.size(); i++) {
+			Document document = documents.get(i).document();
+			Map<String, Object> existing = find(this.basePath + "/" + document.getId());
+			if (existing == null) {
+				String sysId = createParent(document, acls.get(i));
+				createEmbeddingsChild(sysId, document, vectors.get(i));
+			}
+			else {
+				String sysId = (String) existing.get("sys_id");
+				updateParent(sysId, existing, document, acls.get(i));
+				replaceEmbeddings(sysId, document, vectors.get(i));
+			}
 		}
 		awaitIndex();
 	}
@@ -376,26 +408,40 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	@Override
 	public List<Document> doSimilaritySearch(SearchRequest request) {
+		return searchAsUser(request, () -> this.embeddingModel.embed(request.getQuery()));
+	}
+
+	@Override
+	protected boolean supportsQueryEmbeddingSearch() {
+		return true;
+	}
+
+	@Override
+	protected List<Document> doSimilaritySearch(float[] queryEmbedding, SearchRequest request) {
+		return searchAsUser(request, () -> queryEmbedding);
+	}
+
+	private List<Document> searchAsUser(SearchRequest request, Supplier<float[]> queryEmbedding) {
 		Optional<OpenArchUser> bound = OpenArchIdentity.current();
 		if (bound.isPresent()) {
-			return search(request);
+			return search(request, queryEmbedding);
 		}
 		OpenArchUser user = this.userSource.get();
 		if (user != null) {
-			return OpenArchIdentity.callAs(user, () -> search(request));
+			return OpenArchIdentity.callAs(user, () -> search(request, queryEmbedding));
 		}
 		Assert.state(!this.requireUser, "No end user for this search, and requireUser is on: bind one with "
 				+ "OpenArchIdentity.callAs or pass it in the query context under " + OpenArchIdentity.CONTEXT_KEY);
-		return search(request);
+		return search(request, queryEmbedding);
 	}
 
-	private List<Document> search(SearchRequest request) {
+	private List<Document> search(SearchRequest request, Supplier<float[]> queryEmbedding) {
 		String hxql = scopeQuery();
 		if (request.hasFilterExpression()) {
 			hxql += " AND (" + this.filterConverter.convertExpression(request.getFilterExpression()) + ")";
 		}
 
-		float[] queryVector = pad(this.embeddingModel.embed(request.getQuery()));
+		float[] queryVector = pad(queryEmbedding.get());
 		Map<String, Object> vectorQuery = new LinkedHashMap<>();
 		vectorQuery.put("vector", toDoubles(queryVector));
 		vectorQuery.put("embeddingType", this.embeddingType);
@@ -466,38 +512,93 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 	}
 
 	private String createParent(Document document, List<Map<String, Object>> acl) {
-		Map<String, Object> metadata = new LinkedHashMap<>(document.getMetadata());
-		metadata.remove(READERS_METADATA_KEY);
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("sys_primaryType", "SysFile");
 		body.put("sys_name", document.getId());
 		body.put("sys_mixinTypes", List.of(MIXIN_CIN_REMOTE, MIXIN_HAS_EMBEDDINGS));
 		body.put("cin_id", document.getId());
 		body.put("cin_sourceId", sourceId());
-		body.put("cin_ingestProperties", metadata);
-		body.put("cin_ingestPropertyNames", List.copyOf(metadata.keySet()));
+		putMetadata(body, document);
 		if (acl != null) {
 			body.put("sys_acl", acl);
 		}
+		Map<String, Object> created = withAclCheck(acl != null, () -> this.restClient.post()
+			.uri(pathUri(this.basePath, "enforceSysName=true"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.body(body)
+			.retrieve()
+			.body(JSON_MAP));
+		Assert.state(created != null && created.get("sys_id") != null, "Hyland OpenArch returned no sys_id");
+		return (String) created.get("sys_id");
+	}
 
-		Map<String, Object> created;
+	/** Updates the metadata and the readers of an existing document. */
+	private void updateParent(String sysId, Map<String, Object> existing, Document document,
+			List<Map<String, Object>> acl) {
+		Map<String, Object> body = new LinkedHashMap<>();
+		putMetadata(body, document);
+		boolean hadAcl = existing.get("sys_acl") instanceof List<?> old && !old.isEmpty();
+		if (acl != null) {
+			body.put("sys_acl", acl);
+		}
+		else if (hadAcl) {
+			// The new version names no readers: back to the folder ACL.
+			body.put("sys_acl", List.of());
+		}
+		withAclCheck(body.containsKey("sys_acl"), () -> this.restClient.put()
+			.uri("/api/documents/{id}", sysId)
+			.contentType(MediaType.APPLICATION_JSON)
+			.body(body)
+			.retrieve()
+			.toBodilessEntity());
+	}
+
+	private static void putMetadata(Map<String, Object> body, Document document) {
+		Map<String, Object> metadata = new LinkedHashMap<>(document.getMetadata());
+		metadata.remove(READERS_METADATA_KEY);
+		body.put("cin_ingestProperties", metadata);
+		body.put("cin_ingestPropertyNames", List.copyOf(metadata.keySet()));
+	}
+
+	/** Turns the engine's ManageSecurity error into a message that names the fix. */
+	private <T> T withAclCheck(boolean writesAcl, Supplier<T> call) {
 		try {
-			created = this.restClient.post()
-				.uri(pathUri(this.basePath, "enforceSysName=true"))
-				.contentType(MediaType.APPLICATION_JSON)
-				.body(body)
-				.retrieve()
-				.body(JSON_MAP);
+			return call.get();
 		}
 		catch (HttpClientErrorException.Forbidden ex) {
-			if (acl != null && ex.getResponseBodyAsString().contains("ManageSecurity")) {
+			if (writesAcl && ex.getResponseBodyAsString().contains("ManageSecurity")) {
 				throw new IllegalStateException("Writing the readers of a document needs the ManageSecurity permission "
 						+ "on " + this.basePath + ". Give the store account Everything on that folder.", ex);
 			}
 			throw ex;
 		}
-		Assert.state(created != null && created.get("sys_id") != null, "Hyland OpenArch returned no sys_id");
-		return (String) created.get("sys_id");
+	}
+
+	/** Uploads a new vector file and points the existing embeddings child at it. */
+	private void replaceEmbeddings(String parentSysId, Document document, float[] vector) {
+		Map<String, Object> child = find(this.basePath + "/" + document.getId() + "/_e_" + this.embeddingType);
+		if (child == null) {
+			createEmbeddingsChild(parentSysId, document, vector);
+			return;
+		}
+		String uploadId = upload(EmbeddingParquet.write(
+				List.of(new EmbeddingParquet.Row(document.getId(), document.getText(), vector)), this.embeddingType));
+		this.restClient.put()
+			.uri("/api/documents/{id}", child.get("sys_id"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.body(Map.of("sysemb_embeddings", Map.of("uploadId", uploadId)))
+			.retrieve()
+			.toBodilessEntity();
+	}
+
+	/** The document at a path, or {@code null}. */
+	private Map<String, Object> find(String absolutePath) {
+		try {
+			return this.restClient.get().uri(pathUri(absolutePath, null)).retrieve().body(JSON_MAP);
+		}
+		catch (HttpClientErrorException.NotFound ex) {
+			return null;
+		}
 	}
 
 	private void createEmbeddingsChild(String parentSysId, Document document, float[] vector) {
@@ -528,17 +629,9 @@ public class OpenArchVectorStore extends AbstractObservationVectorStore implemen
 
 	/** Deletes the document stored under the given Spring AI id, if any. Its children go with it. */
 	private void deleteById(String id) {
-		try {
-			Map<String, Object> existing = this.restClient.get()
-				.uri(pathUri(this.basePath + "/" + id, null))
-				.retrieve()
-				.body(JSON_MAP);
-			if (existing != null && existing.get("sys_id") != null) {
-				deleteBySysId((String) existing.get("sys_id"));
-			}
-		}
-		catch (HttpClientErrorException.NotFound ex) {
-			// Nothing stored under this id.
+		Map<String, Object> existing = find(this.basePath + "/" + id);
+		if (existing != null && existing.get("sys_id") != null) {
+			deleteBySysId((String) existing.get("sys_id"));
 		}
 	}
 

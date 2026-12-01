@@ -144,7 +144,9 @@ Each Spring AI `Document` becomes one `SysFile` document under the base path, na
 
 The vector and the text go into a child document of type `SysEmbeddings`, named `_e_<embedding-type>`. Its content is a Parquet file with one row. Hyland OpenArch indexes that row for vector search.
 
-Adding a document with an existing id replaces it. Deleting a document also deletes its `SysEmbeddings` child.
+Adding a document with an existing id replaces it in place: the store updates the metadata and the readers, then points the `SysEmbeddings` child to a new Parquet file. The document is never missing during the replace. Deleting a document also deletes its `SysEmbeddings` child.
+
+The store supports the Spring AI 2.1 methods that take ready vectors: `upsert(List<EmbeddedDocument>)` writes documents with vectors you already have, and `similaritySearch(float[], SearchRequest)` searches with a ready query vector. Neither calls the embedding model.
 
 ## Readers
 
@@ -217,8 +219,8 @@ Do not mix embedding models in one collection: vectors from different models can
 
 ## Limitations
 
-- Each new document costs five HTTP calls: a lookup for an existing id, the document, two calls to upload the Parquet file, and the child. A replace costs one more (the delete). Each `add` or `delete` call also waits once for the index when `wait-for-indexing` is on. Bulk loads are slow: on a laptop, 1000 documents in 10 `add` calls took about 5 minutes (about 3 documents per second), with `wait-for-indexing` on or off.
-- Writes are not atomic. A replace deletes the old document first, so a failed call can lose the old version or leave a document with no vector.
+- Each new document costs five HTTP calls: a lookup for an existing id, the document, two calls to upload the Parquet file, and the child. A replace costs six: the lookup, the metadata update, a lookup of the child, the two upload calls, and the child update. Each `add` or `delete` call also waits once for the index when `wait-for-indexing` is on. Bulk loads are slow: on a laptop, 1000 documents in 10 `add` calls took about 5 minutes (about 3 documents per second), with `wait-for-indexing` on or off.
+- Writes are not atomic. A replace that fails after the metadata update leaves the new metadata with the old vector, and a new document whose child fails has no vector. Write it again to repair it.
 - Writing Parquet needs `hadoop-common`, which is a large dependency.
 - Per-user search needs the user's engine password (HTTP Basic only). Single sign-on applications cannot use it yet.
 - The examples use `admin`, the default user of the engine image. Admin users skip the permission filter of the engine. Outside tests, use a non-admin account with rights on the base path (see [Non-admin user](#non-admin-user)).

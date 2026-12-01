@@ -332,6 +332,74 @@ class OpenArchVectorStoreTest {
 			.build()).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("accountName");
 	}
 
+	@Test
+	void upsertReplacesAnExistingDocumentInPlace() {
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai/doc-1"))
+			.andExpect(method(HttpMethod.GET))
+			.andRespond(withSuccess("""
+					{"sys_id": "p1", "sys_acl": [{"user": {"id": "u-old"}, "permission": "Read", "granted": true}]}
+					""", MediaType.APPLICATION_JSON));
+		// No delete: the parent gets the new metadata, and the old readers go (back to the folder ACL).
+		this.server.expect(requestTo(URL + "/api/documents/p1"))
+			.andExpect(method(HttpMethod.PUT))
+			.andExpect(jsonPath("$.cin_ingestProperties.author").value("bea"))
+			.andExpect(jsonPath("$.sys_acl.length()").value(0))
+			.andRespond(withSuccess());
+		this.server.expect(requestTo(URL + "/api/documents/path/spring-ai/doc-1/_e_spring-ai"))
+			.andExpect(method(HttpMethod.GET))
+			.andRespond(withSuccess("{\"sys_id\":\"c1\"}", MediaType.APPLICATION_JSON));
+		this.server.expect(requestTo(URL + "/api/upload/create"))
+			.andRespond(withSuccess("{\"id\":\"u2\"}", MediaType.APPLICATION_JSON));
+		this.server
+			.expect(requestTo(URL + "/api/upload?id=u2&fileName=embeddings.parquet&mimeType=application/x-parquet"))
+			.andRespond(withSuccess());
+		this.server.expect(requestTo(URL + "/api/documents/c1"))
+			.andExpect(method(HttpMethod.PUT))
+			.andExpect(jsonPath("$.sysemb_embeddings.uploadId").value("u2"))
+			.andRespond(withSuccess());
+		this.server.expect(requestTo(URL + "/api/query/waitForFullTextSearchIndexing?refresh=true&timeout=30"))
+			.andRespond(withSuccess());
+
+		this.store.upsert(List.of(new org.springframework.ai.vectorstore.EmbeddedDocument(
+				Document.builder().id("doc-1").text("new").metadata("author", "bea").build(), new float[] { 0.3f, 0.4f })));
+
+		this.server.verify();
+	}
+
+	@Test
+	void searchWithAReadyQueryEmbeddingSkipsTheEmbeddingModel() {
+		OpenArchVectorStore store = OpenArchVectorStore.builder(this.restClient, new NoEmbeddingModel()).build();
+		this.server.expect(requestTo(URL + "/api/query/embeddings"))
+			.andExpect(jsonPath("$.vector.length()").value(1024))
+			.andExpect(jsonPath("$.vector[0]").value(0.5))
+			.andExpect(jsonPath("$.vector[2]").value(0.0))
+			.andRespond(withSuccess("{\"embeddings\": []}", MediaType.APPLICATION_JSON));
+
+		assertThat(store.similaritySearch(new float[] { 0.5f, 0.25f }, SearchRequest.builder().query("hi").build()))
+			.isEmpty();
+		this.server.verify();
+	}
+
+	/** Fails on every call: the test must not embed anything. */
+	static final class NoEmbeddingModel implements EmbeddingModel {
+
+		@Override
+		public EmbeddingResponse call(EmbeddingRequest request) {
+			throw new AssertionError("no embedding call expected");
+		}
+
+		@Override
+		public float[] embed(Document document) {
+			throw new AssertionError("no embedding call expected");
+		}
+
+		@Override
+		public int dimensions() {
+			return 2;
+		}
+
+	}
+
 	private void expectLookup(String kind, String name, String json) {
 		this.server.expect(requestTo(URL + "/api/" + kind + "?name=" + name))
 			.andExpect(method(HttpMethod.GET))

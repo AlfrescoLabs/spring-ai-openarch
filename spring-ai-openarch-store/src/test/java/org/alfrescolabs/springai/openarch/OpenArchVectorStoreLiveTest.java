@@ -97,6 +97,22 @@ class OpenArchVectorStoreLiveTest {
 			.satisfies(d -> assertThat(d.getText()).isEqualTo("delta"));
 		assertThat(search("genre == 'drama'")).extracting(Document::getId).containsExactly(c);
 
+		// The replace left no old passage behind: one hit per document.
+		List<String> all = ids(this.store.similaritySearch(SearchRequest.builder().query("alpha").topK(10).build()));
+		assertThat(all).doesNotHaveDuplicates();
+
+		// upsert takes ready vectors, and a search can take a ready query vector.
+		float[] gammaVector = new KeywordEmbeddingModel().embed(Document.builder().text("gamma").build());
+		this.store.upsert(List.of(new org.springframework.ai.vectorstore.EmbeddedDocument(
+				doc(a, "epsilon", "thriller", 2024), gammaVector)));
+		assertThat(this.store.similaritySearch(gammaVector, SearchRequest.builder().topK(1).build()))
+			.singleElement()
+			.satisfies(d -> assertThat(d.getText()).isIn("epsilon", "gamma"));
+		assertThat(ids(this.store.similaritySearch(SearchRequest.builder().query("gamma").topK(10).build())))
+			.doesNotHaveDuplicates()
+			.contains(a, c);
+		assertThat(search("year == 2024")).singleElement().satisfies(d -> assertThat(d.getText()).isEqualTo("epsilon"));
+
 		// Deleting the parent removes its SysEmbeddings child.
 		String childPath = "/api/documents/path/spring-ai/" + b + "/_e_spring-ai";
 		Map<?, ?> child = this.restClient.get().uri(childPath).retrieve().body(Map.class);
